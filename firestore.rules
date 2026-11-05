@@ -137,6 +137,12 @@ service cloud.firestore {
         && str(request.resource.data.name, 120)
         && request.resource.data.hr is bool && request.resource.data.clinic is bool && request.resource.data.dll is bool
         && request.resource.data.subjects is list && request.resource.data.subjects.hasOnly(subjects());
+      // A Head / Master Teacher added with no subject areas picks them once at first sign-in. After that, admins only.
+      allow update: if verified() && request.auth.token.email == email
+        && resource.data.get('dll', false) == true && resource.data.get('subjects', []).size() == 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['subjects', 'updatedAt'])
+        && request.resource.data.subjects is list && request.resource.data.subjects.size() > 0
+        && request.resource.data.subjects.hasOnly(subjects());
     }
 
     // Someone asking for Monitoring access (at sign-up or later). Only for their own email;

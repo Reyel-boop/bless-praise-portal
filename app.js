@@ -208,7 +208,7 @@ async function onUser(u) {
       const first = !state.meLoaded;
       state.me = d.exists() ? d.data() : null;
       state.meLoaded = true;
-      if (first && !state.me) openProfile(true);
+      if (first && (!state.me || needsSubjects())) openProfile(true);
       render();
     }, () => { state.meLoaded = true; }));
     state.unsubs.push(onSnapshot(doc(db, "accessRequests", u.email), (d) => {
@@ -1506,15 +1506,23 @@ function savePersonnelEntry(user, name, position, dept) {
   }, { merge: true });
 }
 
+// Head / Master Teachers added by an admin with no subject areas yet choose them once, here.
+const needsSubjects = () => !!(state.perms && state.perms.dll && !state.perms.admin && !state.perms.subjects.length);
+
 // "My profile": opened from the name in the header, and once for older accounts with no position yet.
 function openProfile(first) {
   const me = state.me || {};
+  const askSubjects = needsSubjects();
+  const shownName = me.name || myName();
   const all = [...POSITIONS.teaching, ...POSITIONS.nonteaching];
   const position = all.includes(me.position) ? me.position : "";
-  openModal(`${modalHead(first ? "Complete your profile" : "My profile", first ? "Choose your current position so you're included in attendance monitoring." : esc(state.user.email))}
+  openModal(`${modalHead(first ? "Complete your profile" : "My profile", first ? `Choose your current position${askSubjects ? " and the subject areas you monitor" : ""} so you're included in attendance monitoring.` : esc(state.user.email))}
     <div class="p-6 space-y-3">
-      ${field("pf-name", "Full name", "text", `value="${esc(me.name || myName())}" maxlength="120"`)}
+      ${field("pf-name", "Full name", "text", `value="${esc(shownName === state.user.email ? "" : shownName)}" maxlength="120"`)}
       ${positionFields("pf", position, position ? me.subject || me.office || "" : "")}
+      ${askSubjects ? `<div><div class="text-xs font-semibold text-slate-700 mb-1.5">Subject areas you monitor as Head / Master Teacher</div>
+        <div class="grid grid-cols-2 gap-1.5">${subjectChecks("pf-subject", [])}</div>
+        <p class="text-[11px] text-slate-500 mt-1.5">You choose these once. After that, an admin can change them under Staff access.</p></div>` : ""}
     </div>
     ${modalFoot("profile-save", "Save")}`);
 }
@@ -1524,6 +1532,9 @@ async function saveProfile() {
   if (!name) return toast("Enter your full name.", "warn");
   const err = positionError(position, dept);
   if (err) return toast(err, "warn");
+  const askSubjects = needsSubjects();
+  const subjects = [...document.querySelectorAll("input[name=pf-subject]:checked")].map((i) => i.value);
+  if (askSubjects && !subjects.length) return toast("Pick the subject areas you monitor.", "warn");
   // Teaching / non-teaching decides award eligibility, so only Head / Master Teachers and admins change it.
   if (state.me && state.me.type && positionType(position) !== state.me.type && !(state.perms && state.perms.dll)) {
     return toast("To move between teaching and non-teaching, ask your Head / Master Teacher to update your entry.", "warn");
@@ -1532,6 +1543,7 @@ async function saveProfile() {
     await setDoc(doc(db, "users", state.user.uid), { name, position, dept, email: state.user.email }, { merge: true });
     await savePersonnelEntry(state.user, name, position, dept);
     await updateProfile(state.user, { displayName: name });
+    if (askSubjects) await updateDoc(doc(db, "monitors", state.user.email), { subjects, updatedAt: serverTimestamp() });
     state.profile = { ...(state.profile || {}), name, position, dept };
     closeModal();
     toast("Profile saved");
@@ -2247,7 +2259,7 @@ function setDllWeek(w) {
 
 function monDll() {
   const subs = state.perms.subjects;
-  if (!subs.length) return panel(empty("No subject areas are assigned to you yet. Ask an admin to add them under Staff access."));
+  if (!subs.length) return panel(empty(`No subject areas are set for you yet. <button data-act="profile" class="font-semibold text-depedGold-500 hover:underline">Choose your subject areas</button>`));
   if (!subs.includes(state.mon.subject)) state.mon.subject = subs[0];
   const s = state.mon.subject, w = state.mon.week;
   const teachers = dllTeachers(s);
