@@ -1567,9 +1567,10 @@ function openProfile(first) {
     <div class="p-6 space-y-3">
       ${field("pf-name", "Full name", "text", `value="${esc(shownName === state.user.email ? "" : shownName)}" maxlength="120"`)}
       ${positionFields("pf", position, position ? me.subject || me.office || "" : "")}
+      ${!askSubjects && state.perms && state.perms.dll && !state.perms.admin ? `<div class="flex items-start justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2"><div class="min-w-0"><div class="text-xs font-semibold text-slate-700">Subject areas you monitor</div><div class="text-sm text-slate-600">${esc(state.perms.subjects.join(", "))}</div></div><button data-act="subjects-edit" class="${btnLight} flex-shrink-0"><i data-lucide="pencil" class="w-4 h-4"></i>Edit</button></div>` : ""}
       ${askSubjects ? `<div><div class="text-xs font-semibold text-slate-700 mb-1.5">Subject areas you monitor as Head / Master Teacher</div>
         <div class="grid grid-cols-2 gap-1.5">${subjectChecks("pf-subject", [])}</div>
-        <p class="text-[11px] text-slate-500 mt-1.5">You choose these once. After that, an admin can change them under Staff access.</p></div>` : ""}
+        <p class="text-[11px] text-slate-500 mt-1.5">You can change these anytime with Edit my subjects on the ILAW page.</p></div>` : ""}
     </div>
     ${modalFoot("profile-save", "Save")}`);
 }
@@ -1582,10 +1583,6 @@ async function saveProfile() {
   const askSubjects = needsSubjects();
   const subjects = [...document.querySelectorAll("input[name=pf-subject]:checked")].map((i) => i.value);
   if (askSubjects && !subjects.length) return toast("Pick the subject areas you monitor.", "warn");
-  // Teaching / non-teaching decides award eligibility, so only Head / Master Teachers and admins change it.
-  if (state.me && state.me.type && positionType(position) !== state.me.type && !(state.perms && state.perms.dll)) {
-    return toast("To move between teaching and non-teaching, ask your Head / Master Teacher to update your entry.", "warn");
-  }
   try {
     await setDoc(doc(db, "users", state.user.uid), { name, position, dept, email: state.user.email }, { merge: true });
     await savePersonnelEntry(state.user, name, position, dept);
@@ -1595,6 +1592,23 @@ async function saveProfile() {
     closeModal();
     toast("Profile saved");
     render();
+  } catch (e) {
+    toast(errorText(e), "error");
+  }
+}
+// Head / Master Teachers change the subject areas they monitor themselves, anytime.
+function openMySubjects() {
+  openModal(`${modalHead("Edit my subjects", "Tick every subject area you monitor.")}
+    <div class="px-6 pb-4"><div class="grid grid-cols-2 gap-1.5">${subjectChecks("ms-subject", state.perms.subjects)}</div></div>
+    ${modalFoot("subjects-save", "Save")}`);
+}
+async function saveMySubjects() {
+  const subjects = [...document.querySelectorAll("input[name=ms-subject]:checked")].map((i) => i.value);
+  if (!subjects.length) return toast("Tick at least one subject area.", "warn");
+  try {
+    await updateDoc(doc(db, "monitors", state.user.email), { subjects, updatedAt: serverTimestamp() });
+    closeModal();
+    toast("Subject areas saved.");
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -2330,6 +2344,7 @@ function monDll() {
   return `
     <div class="flex flex-wrap items-center gap-2 mb-4">
       ${selectBox("dll-subject", "dll-subject", subs.map((x) => [x, x]), s)}
+      ${state.perms.admin ? "" : `<button data-act="subjects-edit" class="${btnLight}"><i data-lucide="pencil" class="w-4 h-4"></i>Edit my subjects</button>`}
       <div class="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
         <button data-act="dll-week" data-step="-7" title="Previous week" class="px-2.5 py-2 hover:bg-slate-50"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
         <span class="px-2 text-xs font-bold text-slate-700 whitespace-nowrap tabular">Week of ${fmtWeek(w)}</span>
@@ -3753,6 +3768,8 @@ document.addEventListener("click", async (e) => {
     case "req-open": openRequest(); break;
     case "profile": openProfile(false); break;
     case "profile-save": saveProfile(); break;
+    case "subjects-edit": openMySubjects(); break;
+    case "subjects-save": saveMySubjects(); break;
     case "req-save": saveRequest(); break;
     case "req-cancel": cancelRequest(); break;
     case "att-edit": openAttendance(el.dataset.id); break;

@@ -152,9 +152,9 @@ service cloud.firestore {
         && str(request.resource.data.name, 120)
         && request.resource.data.hr is bool && request.resource.data.clinic is bool && request.resource.data.dll is bool
         && request.resource.data.subjects is list && request.resource.data.subjects.hasOnly(subjects());
-      // A Head / Master Teacher added with no subject areas picks them once at first sign-in. After that, admins only.
+      // Head / Master Teachers choose the subject areas they monitor themselves, anytime. Nothing else on the record.
       allow update: if verified() && request.auth.token.email == email
-        && resource.data.get('dll', false) == true && resource.data.get('subjects', []).size() == 0
+        && resource.data.get('dll', false) == true
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['subjects', 'updatedAt'])
         && request.resource.data.subjects is list && request.resource.data.subjects.size() > 0
         && request.resource.data.subjects.hasOnly(subjects());
@@ -189,13 +189,11 @@ service cloud.firestore {
     function ownPerson(id) {
       return isOwner(id) && request.resource.data.get('email', '') == request.auth.token.email;
     }
-    // Teaching / non-teaching decides which awards someone can apply for, and the advisory class earns AOR
-    // points, so after sign-up only Head / Master Teachers and admins change those two fields.
+    // The advisory class earns AOR points, so only Head / Master Teachers and admins set it.
     function ownPersonKeepsLocked() {
       return resource == null
         ? request.resource.data.get('advisory', '') == ''
-        : request.resource.data.type == resource.data.type
-          && request.resource.data.get('advisory', '') == resource.data.get('advisory', '');
+        : request.resource.data.get('advisory', '') == resource.data.get('advisory', '');
     }
 
     match /personnel/{id} {
