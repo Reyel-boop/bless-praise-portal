@@ -122,7 +122,15 @@ service cloud.firestore {
 
     // ---------- Monitoring ----------
     function subjects() {
-      return ['English', 'Math', 'Science', 'Filipino', 'Araling Panlipunan', 'TLE', 'Values Education', 'MAPEH'];
+      return [
+              'English', 'Math', 'Science', 'Filipino',
+              'Araling Panlipunan', 'TLE', 'Values Education', 'MAPEH',
+              'Grade 11 Social Science', 'Grade 11 CSS', 'Grade 11 Animation', 'Grade 11 BPP',
+              'Grade 11 FBO', 'Grade 11 Driving', 'Grade 11 Auto Servicing', 'Grade 11 Effective Communication/Mabisang Komunikasyon',
+              'Grade 11 General Mathematics', 'Grade 11 General Science', 'Grade 11 Life and Career Skills', 'Grade 11 Pag-aaral ng Kasaysayan at Lipunang Pilipino',
+              'Grade 12 PE4', 'Grade 12 Introduction to Philosophy', 'Grade 12 3Is', 'Grade 12 Entrepreneurship',
+              'Grade 12 Work Immersion', 'Grade 12 Auto-NCI', 'Grade 12 CSS', 'Grade 12 Animation',
+              'Grade 12 FBS NCII', 'Grade 12 OM/CW', 'Grade 12 PPG/AP'];
     }
     function monitorPath() { return /databases/$(database)/documents/monitors/$(request.auth.token.email); }
     function isMonitor() { return verified() && exists(monitorPath()); }

@@ -12,7 +12,7 @@ import { initFx, enterView, reveal, constellation } from "./fx.js";
 import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js";
 import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js";
 import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js";
 
 // ---------- Helpers ----------
 const $ = (s) => document.querySelector(s);
@@ -1483,8 +1483,9 @@ const SIGNUP_ROLES = [
   ["clinic", "School Clinic"],
   ["dll", "Head Teacher / Master Teacher"]
 ];
-const subjectChecks = (name, on) => SUBJECTS.map((s) => `<label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-  <input type="checkbox" name="${name}" value="${esc(s)}" ${on.includes(s) ? "checked" : ""} class="w-4 h-4 rounded border-slate-300 text-brand-800">${esc(s)}</label>`).join("");
+// Under a group heading the grade is already said, so the tick box shows just the subject.
+const subjectChecks = (name, on) => SUBJECT_GROUPS.map((g) => `<div class="col-span-2 mt-2 first:mt-0 text-[11px] font-bold uppercase tracking-wide text-slate-500">${esc(g.name)}</div>${g.items.map((s) => `<label class="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
+  <input type="checkbox" name="${name}" value="${esc(s)}" ${on.includes(s) ? "checked" : ""} class="w-4 h-4 mt-0.5 flex-shrink-0 rounded border-slate-300 text-brand-800">${esc(s.replace(/^Grade 1[12] /, ""))}</label>`).join("")}`).join("");
 // Role checkboxes + subject areas, used by Staff access and by the request form.
 function roleFields(prefix, m) {
   const check = (value, text, hint) => `<label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
@@ -1515,9 +1516,9 @@ const needsSubject = (p) => /^(Teacher|Master Teacher|Head Teacher) /.test(p || 
 const deptLabel = (p) => (!p ? "Subject area / Office" : positionType(p) === "nonteaching" ? "Office" : needsSubject(p) ? "Subject area" : 'Subject area <span class="font-normal text-slate-400">(optional)</span>');
 function deptOptions(p, cur) {
   if (!p) return `<option value="">Choose your position first</option>`;
-  const list = positionType(p) === "nonteaching" ? OFFICES : SUBJECTS;
+  const opts = (items) => items.map((x) => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("");
   const first = positionType(p) === "nonteaching" ? "Choose office…" : needsSubject(p) ? "Choose subject area…" : "None";
-  return `<option value="">${first}</option>${list.map((x) => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("")}`;
+  return `<option value="">${first}</option>${positionType(p) === "nonteaching" ? opts(OFFICES) : SUBJECT_GROUPS.map((g) => `<optgroup label="${esc(g.name)}">${opts(g.items)}</optgroup>`).join("")}`;
 }
 function positionFields(prefix, position, dept) {
   const group = (k, label) => `<optgroup label="${label}">${POSITIONS[k].map((p) => `<option ${p === position ? "selected" : ""}>${esc(p)}</option>`).join("")}</optgroup>`;

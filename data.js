@@ -239,7 +239,15 @@ export const AWARD_GROUPS = [
 
 // Subject areas for the weekly ILAW lesson plan check (Monitoring → ILAW · Lesson plan).
 // If you change these, also update subjects() in firestore.rules and publish the rules.
-export const SUBJECTS = ["English", "Math", "Science", "Filipino", "Araling Panlipunan", "TLE", "Values Education", "MAPEH"];
+// Senior High subjects carry their grade, so Grade 11 CSS and Grade 12 CSS are monitored separately.
+const graded = (grade, names) => names.map((n) => `Grade ${grade} ${n}`);
+export const SUBJECT_GROUPS = [
+  { name: "Junior High School", items: ["English", "Math", "Science", "Filipino", "Araling Panlipunan", "TLE", "Values Education", "MAPEH"] },
+  { name: "Grade 11 Electives", items: graded(11, ["Social Science", "CSS", "Animation", "BPP", "FBO", "Driving", "Auto Servicing"]) },
+  { name: "Grade 11 Core", items: graded(11, ["Effective Communication/Mabisang Komunikasyon", "General Mathematics", "General Science", "Life and Career Skills", "Pag-aaral ng Kasaysayan at Lipunang Pilipino"]) },
+  { name: "Grade 12", items: graded(12, ["PE4", "Introduction to Philosophy", "3Is", "Entrepreneurship", "Work Immersion", "Auto-NCI", "CSS", "Animation", "FBS NCII", "OM/CW", "PPG/AP"]) }
+];
+export const SUBJECTS = SUBJECT_GROUPS.flatMap((g) => g.items);
 
 // Kinds of absence HR picks from when recording an absence (Monitoring → Attendance).
 export const ABSENCE_KINDS = [
