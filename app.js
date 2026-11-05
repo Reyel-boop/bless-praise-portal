@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendEmailVerification, sendPasswordResetEmail, signOut, updateProfile
+  sendEmailVerification, sendPasswordResetEmail, signOut, updateProfile, updatePassword
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
@@ -138,7 +138,7 @@ const GREEN = { text: "text-emerald-700", bar: "bg-emerald-500" };
 
 // ---------- State ----------
 const state = {
-  user: null, role: null, profile: null,
+  user: null, role: null, profile: null, mustChange: false,
   app: null, review: null, loaded: false, myApps: {}, myReviews: {}, cur: null,
   apps: {}, reviews: {}, selected: null, drafts: {},
   filter: { q: "", award: "", status: "", checker: "" },
@@ -168,13 +168,18 @@ async function onUser(u) {
   state.unsubs.forEach((f) => f());
   Object.values(state.watches).forEach((f) => f());
   Object.assign(state, {
-    user: u, role: null, profile: null, app: null, review: null, loaded: false, myApps: {}, myReviews: {}, cur: null,
+    user: u, role: null, profile: null, mustChange: false, app: null, review: null, loaded: false, myApps: {}, myReviews: {}, cur: null,
     apps: {}, reviews: {}, selected: null, drafts: {}, tab: "main", unsubs: [], linkDrafts: {}, folderDraft: null, folderCheck: null, checking: false,
     ai: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", perms: null, mon: freshMon(), rep: freshRep(), score: { from: schoolYearStart(), to: todayIso(), ptype: "teaching", key: "", loading: false }, request: null, me: null, meLoaded: false,
     sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {}
   });
   if (!u) { state.authMode = "login"; return render(); }
   if (!u.emailVerified) return render();
+
+  // Accounts made with a temporary password create their own before anything else opens.
+  try { state.mustChange = (await getDoc(doc(db, "mustChangePassword", u.email))).exists(); } catch (e) { state.mustChange = false; }
+  if (state.user !== u) return; // signed out meanwhile
+  if (state.mustChange) return render();
 
   let isAdmin = false;
   try { isAdmin = (await getDoc(doc(db, "admins", u.email))).exists(); } catch (e) { isAdmin = false; }
@@ -281,6 +286,7 @@ function render() {
   renderHeader();
   if (!state.user) renderAuth();
   else if (!state.user.emailVerified) renderVerify();
+  else if (state.mustChange) renderNewPassword();
   else if (!state.role || !state.loaded) main.innerHTML = `<div class="py-24 text-center text-slate-400 text-sm">Loading your account…</div>`;
   else if (state.tab === "guide") renderGuide();
   else if (state.tab === "monitor" && state.perms) renderMonitor();
@@ -496,6 +502,46 @@ function renderVerify() {
       </div>
     </div>
   </div>`;
+}
+
+// First sign-in with a temporary password: choose a new one.
+function renderNewPassword() {
+  main.innerHTML = `<div class="max-w-md mx-auto py-4">
+    <form id="newpass-form" novalidate class="bg-white rounded-[10px] border border-slate-200 shadow-sm p-6 space-y-3">
+      <div class="text-center">
+        <div class="w-12 h-12 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center mx-auto mb-3"><i data-lucide="key-round" class="w-6 h-6"></i></div>
+        <h2 class="text-lg font-bold text-slate-900">Create your new password</h2>
+        <p class="text-sm text-slate-600 mt-1">Your temporary password is only for your first sign-in. Choose one that only you know.</p>
+      </div>
+      <div id="newpass-error" class="hidden text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"></div>
+      ${field("np-pass", "New password", "password", 'required minlength="8" autocomplete="new-password"')}
+      ${field("np-again", "Type it again", "password", 'required minlength="8" autocomplete="new-password"')}
+      <p class="text-xs text-slate-500">Use at least 8 characters.</p>
+      <button class="w-full py-3 rounded-lg bg-depedGold-500 hover:bg-depedGold-600 text-white text-sm font-bold shadow-sm transition-colors">Save new password</button>
+    </form>
+  </div>`;
+}
+async function saveNewPassword(form) {
+  const err = $("#newpass-error");
+  const showErr = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+  const pass = form.querySelector("#np-pass").value, again = form.querySelector("#np-again").value;
+  if (pass.length < 8) return showErr("Use at least 8 characters.");
+  if (pass !== again) return showErr("The two passwords don't match.");
+  const btn = form.querySelector("button");
+  btn.disabled = true;
+  try {
+    await updatePassword(state.user, pass);
+    await deleteDoc(doc(db, "mustChangePassword", state.user.email));
+    toast("New password saved.");
+    onUser(state.user);
+  } catch (e) {
+    btn.disabled = false;
+    if (e.code === "auth/requires-recent-login") {
+      toast("Please sign in again with your temporary password.", "warn");
+      return signOut(auth);
+    }
+    showErr(errorText(e));
+  }
 }
 
 // ----- Awardee: choose award -----
@@ -3790,4 +3836,5 @@ document.addEventListener("input", (e) => {
 
 document.addEventListener("submit", (e) => {
   if (e.target.id === "auth-form") { e.preventDefault(); handleAuthSubmit(e.target); }
+  if (e.target.id === "newpass-form") { e.preventDefault(); saveNewPassword(e.target); }
 });

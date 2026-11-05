@@ -16,6 +16,7 @@ rules_version = '2';
 //   aor/{week}            Cleanest classroom per week, top 3 per grade level 7–12 (week = Monday; demo-<week> for demo accounts). School Clinic only.
 //   dll/{week}_{pid}      ILAW (lesson plan) check per teacher per week. Head/Master Teachers, own subjects.
 //   ilaw/{id}             ILAW lesson plans written by teachers (Teacher tools → Lesson planning).
+//   mustChangePassword/{email}  Accounts made with a temporary password. Set by the admin script; removed once a new password is saved.
 //   awardees/{id}         Last year's awardees on the public sign-in page (photos as data URLs). Admins only; demo: true for demo admins.
 
 service cloud.firestore {
@@ -68,6 +69,12 @@ service cloud.firestore {
       return award.matches('cat-special-.*')
         || (exists(p) && ((award.matches('cat-teach-.*') && get(p).data.type == 'teaching')
                        || (award.matches('cat-nonteach-.*') && get(p).data.type == 'nonteaching')));
+    }
+
+    // Temporary-password accounts: the person reads their own flag and clears it after choosing a password.
+    match /mustChangePassword/{email} {
+      allow get, delete: if signedIn() && request.auth.token.email == email;
+      allow list, create, update: if false;
     }
 
     // Admin list: each user may only check their own email. Nobody writes it from the site.
