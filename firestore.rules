@@ -43,12 +43,19 @@ service cloud.firestore {
               'cat-special-1', 'cat-special-2'];
     }
 
+    // A Google Drive folder link, the same forms the site accepts (folderId in app.js).
+    function validFolder(f) {
+      return f is string && f.size() <= 300
+        && f.matches('^https://drive[.]google[.]com/(drive/(u/[0-9]+/)?folders/|open[?]([^ ]*&)?id=)[A-Za-z0-9_-]{20,}.*$');
+    }
+
     function validApplication(uid) {
       let d = request.resource.data;
       return d.keys().hasOnly(['uid', 'name', 'dept', 'award', 'items', 'folder', 'checkedAt', 'submittedAt', 'endorser', 'demo', 'createdAt', 'updatedAt'])
         && d.uid == uid
         && d.award in awardKeys()
-        && (!('folder' in d) || (d.folder is string && d.folder.size() <= 300))
+        && (!('folder' in d) || validFolder(d.folder))
+        && (d.get('submittedAt', null) == null || d.submittedAt is timestamp)
         && d.items is map
         && d.name is string && d.name.size() <= 120
         && d.dept is string && d.dept.size() <= 120;
@@ -83,16 +90,19 @@ service cloud.firestore {
     match /applications/{id} {
       allow read: if (signedIn() && resource.data.uid == request.auth.uid) || (isAdmin() && demoOk(resource.data));
       allow create: if ownsApp(request.resource.data) && validApplication(request.auth.uid)
+        && !('submittedAt' in request.resource.data)
         && id == request.auth.uid + '_' + request.resource.data.award
         && awardFits(request.auth.uid, request.resource.data.award);
-      // Once submitted, the award is locked and files can only change if the
-      // committee reopened it (Incomplete / For compliance).
+      // Once submitted, nothing changes unless the committee reopened it (Incomplete / For compliance),
+      // and a submission can't be taken back. submittedAt is always the server's time.
       allow update: if ownsApp(resource.data) && validApplication(request.auth.uid)
         // Only older one-award applications (ID = uid) may switch award, and it must fit the person's type.
         && (request.resource.data.award == resource.data.award || (id == request.auth.uid && awardFits(request.auth.uid, request.resource.data.award)))
+        && (request.resource.data.get('submittedAt', null) == resource.data.get('submittedAt', null)
+            || request.resource.data.get('submittedAt', null) == request.time)
         && (resource.data.get('submittedAt', null) == null
             || (request.resource.data.award == resource.data.award
-                && (request.resource.data.items == resource.data.items || reopened(id))));
+                && (reopened(id) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt']))));
       // Teachers can remove an award they haven't submitted; admins can delete any application.
       allow delete: if (isAdmin() && demoOk(resource.data)) || (ownsApp(resource.data) && resource.data.get('submittedAt', null) == null);
     }
@@ -158,10 +168,18 @@ service cloud.firestore {
     function ownPerson(id) {
       return isOwner(id) && request.resource.data.get('email', '') == request.auth.token.email;
     }
+    // Teaching / non-teaching decides which awards someone can apply for, and the advisory class earns AOR
+    // points, so after sign-up only Head / Master Teachers and admins change those two fields.
+    function ownPersonKeepsLocked() {
+      return resource == null
+        ? request.resource.data.get('advisory', '') == ''
+        : request.resource.data.type == resource.data.type
+          && request.resource.data.get('advisory', '') == resource.data.get('advisory', '');
+    }
 
     match /personnel/{id} {
       allow read: if isOwner(id) || (can('dll') && demoOk(resource.data));
-      allow create, update: if validPerson() && (ownPerson(id) || (can('dll') && demoOk(request.resource.data)))
+      allow create, update: if validPerson() && ((ownPerson(id) && ownPersonKeepsLocked()) || (can('dll') && demoOk(request.resource.data)))
         && (resource == null || ownPerson(id) || demoOk(resource.data));
       allow delete: if can('dll') && demoOk(resource.data);
     }
@@ -218,10 +236,16 @@ service cloud.firestore {
       allow read: if (signedIn() && resource.data.uid == request.auth.uid)
         || (mySubject(resource.data.subject) && demoOk(resource.data));
       allow create: if verified() && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'draft' && ilawOk(request.resource.data);
+        && request.resource.data.status == 'draft' && ilawOk(request.resource.data)
+        && !request.resource.data.keys().hasAny(['submittedAt', 'checkedBy', 'checkedAt']);
       allow update: if (verified() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid
             && resource.data.status in ['draft', 'returned'] && request.resource.data.status in ['draft', 'submitted', 'returned']
             && request.resource.data.get('checkedBy', '') == resource.data.get('checkedBy', '')
+            && request.resource.data.get('checkedAt', null) == resource.data.get('checkedAt', null)
+            // On time / Late comes from submittedAt, so it is the server's time of this submission.
+            && (request.resource.data.status == 'submitted'
+                ? request.resource.data.get('submittedAt', null) == request.time
+                : request.resource.data.get('submittedAt', null) == resource.data.get('submittedAt', null))
             && ilawOk(request.resource.data))
         || (mySubject(resource.data.subject) && demoOk(resource.data) && resource.data.status != 'draft'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'returnNote', 'checkedBy', 'checkedAt', 'updatedAt'])

@@ -671,6 +671,7 @@ const folderId = (u) => {
   const m = String(u || "").trim().match(/^https:\/\/drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?folders\/|open\?(?:\S*&)?id=)([A-Za-z0-9_-]{20,})/);
   return m ? m[1] : "";
 };
+const folderHref = (u) => (folderId(u) ? String(u).trim() : "");
 
 const savedItem = (key) => (state.app.items || {})[key] || {};
 // Teachers edit freely before submitting; afterwards only when the committee sends it back.
@@ -783,7 +784,7 @@ function renderAwardee() {
         <input id="folder-link" data-act="folder" type="url" value="${esc(folder)}" placeholder="https://drive.google.com/drive/folders/…" ${editable ? "" : "disabled"}
           class="flex-1 min-w-[220px] text-sm px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50 disabled:text-slate-500">
         ${editable ? `<button data-act="check-folder" ${state.checking ? "disabled" : ""} class="${btnDark}"><i data-lucide="${state.checking ? "loader" : "scan-search"}" class="w-4 h-4 ${state.checking ? "animate-spin" : ""}"></i>${state.checking ? "Checking…" : "Check files"}</button>` : ""}
-        ${app.folder ? `<a href="${esc(app.folder)}" target="_blank" rel="noopener noreferrer" class="${btnLight}"><i data-lucide="external-link" class="w-4 h-4"></i>Open folder</a>` : ""}
+        ${folderHref(app.folder) ? `<a href="${esc(folderHref(app.folder))}" target="_blank" rel="noopener noreferrer" class="${btnLight}"><i data-lucide="external-link" class="w-4 h-4"></i>Open folder</a>` : ""}
       </div>
       <p class="mt-2 text-xs text-slate-500">${app.checkedAt ? `Last checked ${fmtDate(app.checkedAt)} · <strong class="text-slate-700">${rd.ready} of ${rd.total}</strong> files found.` : "Not checked yet."}</p>
       ${chk.extra.length ? `<div class="mt-3 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"><strong>Not matched to any MOV:</strong> ${chk.extra.map((n) => `<code class="px-1 rounded bg-white/70">${esc(n)}</code>`).join(", ")}. Rename them using the names below.</div>` : ""}
@@ -1029,7 +1030,7 @@ function renderReview() {
         <h2 class="text-xl font-bold text-slate-900">${esc(app.name)}</h2>
         <div class="text-sm text-slate-500">${esc(app.dept) || "—"}</div>
         <div class="mt-2 text-sm font-semibold text-brand-900">${esc(a.name)}${a.local ? ` <span class="font-serif italic font-normal text-depedGold-600">· ${esc(a.local)}</span>` : ""}</div>
-        ${app.folder ? `<a href="${esc(app.folder)}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-depedGold-500 hover:underline"><i data-lucide="folder-open" class="w-4 h-4"></i>Open MOV folder in Google Drive</a>` : ""}
+        ${folderHref(app.folder) ? `<a href="${esc(folderHref(app.folder))}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-depedGold-500 hover:underline"><i data-lucide="folder-open" class="w-4 h-4"></i>Open MOV folder in Google Drive</a>` : ""}
         <div class="mt-2 flex items-center gap-2 text-xs text-slate-600"><span class="font-semibold">Checked by</span>${checkerSelect(app.id)}</div>
         <div class="mt-1 text-xs text-slate-500">${app.submittedAt ? `Submitted <strong class="text-slate-700">${fmtDate(app.submittedAt)}</strong>${app.endorser ? ` · endorsed by <strong class="text-slate-700">${esc(app.endorser)}</strong>` : ""}` : `<span class="text-amber-700 font-semibold">Not submitted yet</span>`} · updated ${fmtDate(app.updatedAt)}</div>
       </div>
@@ -1523,6 +1524,10 @@ async function saveProfile() {
   if (!name) return toast("Enter your full name.", "warn");
   const err = positionError(position, dept);
   if (err) return toast(err, "warn");
+  // Teaching / non-teaching decides award eligibility, so only Head / Master Teachers and admins change it.
+  if (state.me && state.me.type && positionType(position) !== state.me.type && !(state.perms && state.perms.dll)) {
+    return toast("To move between teaching and non-teaching, ask your Head / Master Teacher to update your entry.", "warn");
+  }
   try {
     await setDoc(doc(db, "users", state.user.uid), { name, position, dept, email: state.user.email }, { merge: true });
     await savePersonnelEntry(state.user, name, position, dept);
