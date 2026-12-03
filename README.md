@@ -115,3 +115,5 @@ to keep existing ticks lined up. If you add a new award, also add its key to `aw
 
 ## Free plan limits
 Firebase's free Spark plan covers 50,000 reads and 20,000 writes per day. That's far more than one school needs.
+
+**Updates and browser cache:** GitHub Pages lets browsers keep files for 10 minutes. After changing any .js file, bump the `?v=` number on the `app.js` script tag in `index.html` and on the `./*.js` imports at the top of `app.js`, so everyone gets the new version on the next load.

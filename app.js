@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js";
-import { initFx, enterView, reveal, constellation } from "./fx.js";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js";
-import { readPeople, readSheetFile, dropJoined } from "./people-import.js";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203c";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203c";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203c";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203c";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203c";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203c";
+import { readPeople, readSheetFile, dropJoined } from "./people-import.js?v=20261203c";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203c";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
