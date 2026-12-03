@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203d";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203d";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203d";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203d";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203d";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203d";
-import { readPeople, readSheetFile, dropJoined } from "./people-import.js?v=20261203d";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203d";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203e";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203e";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203e";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203e";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203e";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203e";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203e";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203e";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
@@ -2515,6 +2515,7 @@ function monPersonnel() {
     <div class="flex flex-wrap items-center gap-2 mb-4">
       <input id="mon-q" data-act="mon-q" value="${esc(f.q)}" placeholder="Search name, position, subject or office" class="${inputCls} flex-1 min-w-[180px]">
       ${p.hr ? selectBox("mon-ptype", "mon-ptype", [["", "All personnel"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]], f.ptype) : ""}
+      ${p.hr ? `<button type="button" data-act="person-new" class="${btnDark}"><i data-lucide="user-plus" class="w-4 h-4"></i>Add personnel</button>` : ""}
       ${p.hr ? `<button type="button" data-act="people-import" class="${btnLight}"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Import from Excel</button>` : ""}
       ${p.hr && importedIds().length ? `<button type="button" data-act="people-unimport" class="${btnLight} !text-red-700"><i data-lucide="trash-2" class="w-4 h-4"></i>Remove imported (${importedIds().length})</button>` : ""}
     </div>
@@ -2627,13 +2628,16 @@ async function saveImportedPeople(btn) {
 }
 
 function openPerson(id) {
-  const x = state.personnel[id];
+  // No id: a new entry added by HR / admin (for someone with no account yet).
+  const x = id ? state.personnel[id] : { name: "", email: "", position: "", type: "teaching" };
   if (!x) return;
   const all = [...POSITIONS.teaching, ...POSITIONS.nonteaching];
   const position = all.includes(x.position) ? x.position : "";
-  openModal(`${modalHead("Edit personnel", esc(x.email || ""))}
+  const editMail = !id || String(id).startsWith("imp_");
+  openModal(`${modalHead(id ? "Edit personnel" : "Add personnel", id ? esc(x.email || "") : "For someone who has no account yet")}
     <div class="p-6 space-y-3">
-      ${field("person-name", "Full name", "text", `value="${esc(x.name)}" maxlength="120"`)}
+      ${field("person-name", "Full name", "text", `value="${esc(x.name)}" maxlength="120" placeholder="e.g. Juan A. Dela Cruz"`)}
+      ${editMail ? field("person-email", 'Email <span class="font-normal text-slate-400">(optional, DepEd email preferred)</span>', "email", `value="${esc(x.email || "")}" maxlength="200"`) : ""}
       ${positionFields("person", position, position ? x.subject || x.office || "" : "")}
       ${x.position && !position ? `<p class="text-[11px] text-amber-700">Was: ${esc(x.position)}. Choose the matching position from the list.</p>` : ""}
       <div>${lbl("person-advisory", 'Advisory class <span class="font-normal text-slate-400">(class advisers only)</span>')}
@@ -2641,7 +2645,7 @@ function openPerson(id) {
         <datalist id="advisory-rooms">${aorRooms().map((r) => `<option value="${esc(r)}"></option>`).join("")}</datalist>
         <p class="text-[11px] text-slate-500 mt-1">Use the same name the School Clinic uses for the classroom. It links the adviser to the Cleanest Classroom (AOR) results.</p></div>
     </div>
-    ${modalFoot("person-save", "Save changes", id)}`);
+    ${modalFoot("person-save", id ? "Save changes" : "Add to the list", id || "")}`);
 }
 
 async function savePerson(id) {
@@ -2651,16 +2655,28 @@ async function savePerson(id) {
   const err = positionError(position, dept);
   if (err) return toast(err, "warn");
   const type = positionType(position);
+  const box = $("#person-email");
+  const email = box ? box.value.replace(/\s/g, "").toLowerCase() : null;
+  if (email && !/^[^@]+@[^@]+\.[a-z]{2,}$/.test(email)) return toast("Check the email, or leave it blank.", "warn");
+  if (!id) {
+    const k = nameKey(name);
+    const same = Object.values(state.personnelRaw || state.personnel).find((x) => nameKey(x.name) === k || (email && String(x.email || "").toLowerCase() === email));
+    if (same && !confirm(`${same.name} is already on the list. Add ${name} anyway?`)) return;
+  }
+  const data = {
+    name: name.slice(0, 120), type, position,
+    subject: type === "teaching" && SUBJECTS.includes(dept) ? dept : "",
+    office: type === "nonteaching" ? dept : "",
+    advisory: type === "teaching" ? val("person-advisory").replace(/\s+/g, " ").slice(0, 80) : "",
+    ...(email !== null ? { email: email.slice(0, 200) } : {}),
+    by: state.user.email, updatedAt: serverTimestamp(), ...demoMark()
+  };
   try {
-    await updateDoc(doc(db, "personnel", id), {
-      name: name.slice(0, 120), type, position,
-      subject: type === "teaching" && SUBJECTS.includes(dept) ? dept : "",
-      office: type === "nonteaching" ? dept : "",
-      advisory: type === "teaching" ? val("person-advisory").replace(/\s+/g, " ").slice(0, 80) : "",
-      by: state.user.email, updatedAt: serverTimestamp(), ...demoMark()
-    });
+    // Added by HR / admin: same "imp_" kind of entry as an Excel import (replaced by the person's own account later).
+    if (!id) await setDoc(doc(db, "personnel", `imp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`), { ...data, createdAt: serverTimestamp() });
+    else await updateDoc(doc(db, "personnel", id), data);
     closeModal();
-    toast("Saved");
+    toast(id ? "Saved" : `${name} added to the Personnel list.`);
   } catch (e) {
     toast(errorText(e), "error");
   }
@@ -4385,6 +4401,7 @@ document.addEventListener("click", async (e) => {
     case "dll-all-ontime": markAllOnTime(); break;
     case "dll-save": saveDll(); break;
     case "person-edit": openPerson(el.dataset.id); break;
+    case "person-new": openPerson(""); break;
     case "person-save": savePerson(el.dataset.id); break;
     case "imp-save": saveImportedPeople(el); break;
     case "people-unimport": confirmUnimport(); break;
