@@ -146,7 +146,7 @@ const state = {
   linkDrafts: {}, folderDraft: null, folderCheck: null, checking: false,
   // Monitoring (see the Monitoring section below)
   awardees: null, awAdmin: null, awDraft: null,
-  ai: null, perms: null, mon: null, rep: null, score: null, request: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", me: null, meLoaded: false,
+  ai: null, perms: null, mon: null, rep: null, score: null, request: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", headPlans: {}, headsKey: "", me: null, meLoaded: false,
   sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {}
 };
 let auth, db;
@@ -170,7 +170,7 @@ async function onUser(u) {
   Object.assign(state, {
     user: u, role: null, profile: null, mustChange: false, app: null, review: null, loaded: false, myApps: {}, myReviews: {}, cur: null,
     apps: {}, reviews: {}, selected: null, drafts: {}, tab: "main", unsubs: [], linkDrafts: {}, folderDraft: null, folderCheck: null, checking: false,
-    ai: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", perms: null, mon: freshMon(), rep: freshRep(), score: { from: schoolYearStart(), to: todayIso(), ptype: "teaching", key: "", loading: false }, request: null, me: null, meLoaded: false,
+    ai: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", headPlans: {}, headsKey: "", perms: null, mon: freshMon(), rep: freshRep(), score: { from: schoolYearStart(), to: todayIso(), ptype: "teaching", key: "", loading: false }, request: null, me: null, meLoaded: false,
     sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {}
   });
   if (!u) { state.authMode = "login"; return render(); }
@@ -1734,6 +1734,7 @@ function monViews() {
     ["attendance", "Attendance", "calendar-x", p.hr],
     ["aor", "AOR · Cleanest classroom", "sparkles", p.clinic],
     ["dll", "ILAW · Lesson plan", "book-open-check", p.dll],
+    ["heads", "Head / Master Teachers", "user-check", p.admin],
     ["personnel", "Personnel", "users", p.hr || p.dll],
     ["access", `Staff access${Object.keys(state.requests).length ? ` (${Object.keys(state.requests).length} new)` : ""}`, "shield-check", p.admin]
   ].filter((v) => v[3]);
@@ -1742,7 +1743,7 @@ function monViews() {
 function renderMonitor() {
   const views = monViews();
   if (!views.some((v) => v[0] === state.mon.view)) state.mon.view = views[0][0];
-  const body = { attendance: monAttendance, aor: monAor, dll: monDll, personnel: monPersonnel, access: monAccess }[state.mon.view]();
+  const body = { attendance: monAttendance, aor: monAor, dll: monDll, heads: monHeads, personnel: monPersonnel, access: monAccess }[state.mon.view]();
   main.innerHTML = `${pageHead("Monitoring", "clipboard-check", "Attendance, AOR (Area of Responsibility) and ILAW lesson plans")}
     <div class="flex flex-wrap gap-2 mb-5">
       ${views.map(([id, text, icon]) => `<button data-act="mon-view" data-view="${id}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors ${state.mon.view === id ? "bg-brand-50 text-brand-950 border-black/20 shadow-sm" : "text-brand-600 border-transparent hover:bg-brand-100 hover:text-brand-950"}">
@@ -2375,6 +2376,86 @@ function monDll() {
       : empty(`No ${esc(s)} teachers yet. Teachers appear here once they create an account with subject area ${esc(s)}.`)))}`;
 }
 
+// ----- Head / Master Teachers (admins): did each Head submit their own ILAW, and check their teachers'? -----
+// A plan loaded for the ILAW page or for the Heads page.
+function anyWeekPlan(id) {
+  if (state.weekPlans[id]) return state.weekPlans[id];
+  for (const plans of Object.values(state.headPlans)) if (plans[id]) return plans[id];
+  return null;
+}
+function headsList() {
+  const people = Object.values(state.personnel);
+  return Object.values(state.monitors).filter((m) => m.dll === true).map((m) => {
+    const email = String(m.id || "").toLowerCase();
+    const person = people.find((x) => String(x.email || "").toLowerCase() === email) || null;
+    return { email, name: (person && person.name) || m.name || email, position: (person && person.position) || "Head / Master Teacher", person, subjects: (m.subjects || []).filter((x) => SUBJECTS.includes(x)) };
+  }).sort(byName);
+}
+function monHeads() {
+  const w = state.mon.week;
+  const heads = headsList();
+  // Each Head's own ILAW is filed under the subject they teach: watch those subjects for this week.
+  const subs = [...new Set(heads.map((h) => h.person && h.person.subject).filter((x) => x && SUBJECTS.includes(x)))].sort();
+  const key = `${w}|${subs.join(",")}`;
+  if (state.headsKey !== key) {
+    state.headsKey = key;
+    for (const k of Object.keys(state.watches)) if (k.startsWith("headPlans:")) { state.watches[k](); delete state.watches[k]; }
+    state.headPlans = {};
+    for (const sub of subs) {
+      watch(`headPlans:${sub}`, query(collection(db, "ilaw"), ...demoOnly(where("week", "==", w), where("subject", "==", sub))), (d) => { state.headPlans[sub] = d; });
+    }
+  }
+  const rows = heads.map((h) => {
+    const own = h.person ? Object.values(state.headPlans[h.person.subject] || {}).filter((p) => p.uid === h.person.id) : [];
+    const handedIn = own.filter((p) => p.status !== "draft");
+    const checks = h.subjects.map((sub) => {
+      const teachers = dllTeachers(sub);
+      const done = teachers.filter((t) => state.dll[`${w}_${t.id}`]).length;
+      return { sub, done, total: teachers.length };
+    });
+    const left = checks.reduce((n, c) => n + (c.total - c.done), 0);
+    return { h, own, handedIn, checks, left, checkDone: h.subjects.length > 0 && left === 0 };
+  });
+  const ownCount = rows.filter((r) => r.handedIn.length).length;
+  const checkCount = rows.filter((r) => r.checkDone).length;
+  const ownCell = (r) => {
+    if (!r.h.person) return chip("No account yet", "bg-slate-100 text-slate-700 border-slate-300");
+    if (!r.h.person.subject) return chip("No subject area on their profile", "bg-slate-100 text-slate-700 border-slate-300");
+    if (!r.own.length) return chip("Not submitted", "bg-red-50 text-red-800 border-red-200");
+    return r.own.map((p) => p.status === "draft"
+      ? `<div>${chip("Draft only, not submitted", "bg-amber-50 text-amber-800 border-amber-300")}</div>`
+      : `<button data-act="ilaw-view" data-id="${esc(p.id)}" class="block text-left hover:underline">${planPill(p)} <span class="text-[11px] text-slate-500">${esc(p.title || "ILAW")}${p.submittedAt ? ` · ${fmtWhen(tsDate(p.submittedAt))}` : ""}</span></button>`).join("");
+  };
+  const checkCell = (r) => {
+    if (!r.h.subjects.length) return chip("No subject areas set", "bg-slate-100 text-slate-700 border-slate-300");
+    return `<div class="flex flex-wrap gap-1.5">${r.checks.map((c) => chip(`${esc(c.sub)}: ${c.done}/${c.total}`,
+      c.total === 0 ? "bg-slate-100 text-slate-700 border-slate-300" : c.done >= c.total ? "bg-emerald-50 text-emerald-800 border-emerald-300" : c.done ? "bg-amber-50 text-amber-800 border-amber-300" : "bg-red-50 text-red-800 border-red-200")).join("")}</div>
+      <div class="text-[11px] mt-1 ${r.checkDone ? "text-emerald-700 font-semibold" : "text-slate-500"}">${r.checkDone ? "All teachers checked" : `${r.left} teacher${r.left === 1 ? "" : "s"} not checked yet`}</div>`;
+  };
+  return `
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+      <div class="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
+        <button data-act="dll-week" data-step="-7" title="Previous week" class="px-2.5 py-2 hover:bg-slate-50"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+        <span class="px-2 text-xs font-bold text-slate-700 whitespace-nowrap tabular">Week of ${fmtWeek(w)}</span>
+        <button data-act="dll-week" data-step="7" title="Next week" class="px-2.5 py-2 hover:bg-slate-50"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+      </div>
+      <input type="date" data-act="dll-week-pick" value="${w}" title="Jump to a week" class="${inputCls}">
+      ${w !== mondayOf(todayIso()) ? `<button data-act="dll-today" class="${btnLight}">This week</button>` : ""}
+    </div>
+    <div class="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-5">
+      ${statTile("Head / Master Teachers", heads.length, "bg-slate-100 text-slate-800 border-slate-300")}
+      ${statTile("Submitted their own ILAW", ownCount, "bg-emerald-50 text-emerald-900 border-emerald-300")}
+      ${statTile("Finished checking their teachers", checkCount, "bg-blue-50 text-blue-900 border-blue-200")}
+    </div>
+    ${panel(panelHead(`Head / Master Teachers · ${heads.length}`, `<span class="text-xs text-slate-500">Own ILAW, and the weekly check of their teachers' ILAW</span>`) + (heads.length
+      ? table(["Head / Master Teacher", "Own ILAW this week", "Checked their teachers"], rows.map((r) => `<tr>
+          <td class="px-4 py-3"><div class="font-semibold text-slate-900">${esc(r.h.name)}</div><div class="text-xs text-slate-500">${esc(r.h.position)}${r.h.person && r.h.person.subject ? ` · teaches ${esc(r.h.person.subject)}` : ""}</div></td>
+          <td class="px-4 py-3">${ownCell(r)}</td>
+          <td class="px-4 py-3">${checkCell(r)}</td>
+        </tr>`))
+      : empty("No Head / Master Teachers yet. Give them access under Staff access.")))}`;
+}
+
 function markAllOnTime() {
   let n = 0;
   for (const t of dllTeachers(state.mon.subject)) {
@@ -2709,7 +2790,7 @@ async function submitPlan() {
 }
 function printPlan(id) {
   const p = id && state.myPlans[id] && (!state.planEdit || state.planEdit.id !== id) ? state.myPlans[id]
-    : id && state.weekPlans[id] ? state.weekPlans[id] : state.planEdit;
+    : id && anyWeekPlan(id) ? anyWeekPlan(id) : state.planEdit;
   if (!p) return;
   const w = window.open("", "_blank");
   if (!w) return toast("Allow pop-ups for this site to open the plan.", "warn");
@@ -2719,7 +2800,7 @@ function printPlan(id) {
 
 // Head / Master Teacher: open a submitted plan, mark it checked or return it.
 function openIlawView(id) {
-  const p = state.weekPlans[id];
+  const p = anyWeekPlan(id);
   if (!p) return;
   openModal(`${modalHead(esc(p.title || "ILAW"), `${esc(p.name)} · ${esc(p.subject)}${p.gradeSection ? ` · ${esc(p.gradeSection)}` : ""}`)}
     <div class="p-6 space-y-3">

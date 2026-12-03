@@ -72,7 +72,7 @@ The **Monitoring** and **Reports** tabs appear only for admins and for staff an 
 | **Human Resource (HR)** | **Attendance**: record absences (date or date range, kind of absence, whole/half day, remarks) and tardiness (time in, minutes late, remarks) for teaching and non-teaching personnel. **Personnel** list. | Attendance and Punctuality |
 | **School Clinic** | **AOR**: rate the cleanest classroom each week (1st, 2nd, 3rd) with an overall standing. | AOR · Cleanest Classroom |
 | **Head / Master Teachers** | **Daily Lesson Log**: each week, mark every teacher in their subject areas *On time*, *Late* or *Not submitted*, with remarks. | Daily Lesson Log |
-| **Admins** | Everything above, plus **Staff access**. | All three |
+| **Admins** | Everything above, plus **Staff access** and **Head / Master Teachers**: for each week, whether every Head / Master Teacher submitted their **own ILAW** and **finished checking** their teachers (e.g. Math 8/10). | All three |
 
 **Getting access:** when creating an account, pick **Sign up as** Human Resource, School Clinic or Head / Master Teacher
 (existing users click **Request Monitoring access** on Home). An admin approves it under **Monitoring → Staff access → Waiting for approval**,
