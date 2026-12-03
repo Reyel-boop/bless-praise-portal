@@ -2544,10 +2544,11 @@ async function importPeopleFile(input) {
   try { rows = await readSheetFile(file); } catch (e) { return toast("That file could not be read. Save it as .xlsx or .csv and try again.", "error"); }
   const r = readPeople(rows, Object.values(state.personnel));
   if (r.error) return toast(r.error, "warn");
-  if (!r.people.length) return toast(r.already.length ? `Everyone in that file is already on the list (${r.already.length}).` : "No names were found in that file.", "warn");
+  if (!r.people.length) return toast(r.already.length ? `Everyone in that file is already on the list, with nothing to update (${r.already.length}).` : "No names were found in that file.", "warn");
   state.peopleImport = r.people;
   const typed = r.people.some((x) => x.type);
-  openModal(`${modalHead("Import personnel", `${esc(file.name)} · ${r.people.length} to add`)}
+  const adds = r.people.length - r.updates;
+  openModal(`${modalHead("Import personnel", `${esc(file.name)} · ${[adds ? `${adds} to add` : "", r.updates ? `${r.updates} to update` : ""].filter(Boolean).join(" · ")}`)}
     <div class="px-6 pb-4 space-y-3">
       <div class="flex flex-wrap items-center gap-3 text-sm">
         <span class="text-slate-600">${typed ? "Anyone with no TYPE in the file is added as" : "Add them as"}</span>
@@ -2559,7 +2560,7 @@ async function importPeopleFile(input) {
       <div class="max-h-[50vh] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
         ${r.people.map((x, i) => `<label class="flex items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50">
           <input type="checkbox" class="imp-pick rounded border-slate-300" data-i="${i}" checked>
-          <span class="flex-1 min-w-0"><span class="block font-semibold text-slate-900">${esc(x.name)}</span>
+          <span class="flex-1 min-w-0"><span class="block font-semibold text-slate-900">${esc(x.name)}${x.id ? ` <span class="ml-1 text-[10px] font-bold text-amber-700">update</span>` : ""}</span>
             ${x.position || x.dept || x.type ? `<span class="block text-[11px] text-slate-500">${esc([x.type ? PTYPE[x.type] : "", x.position, x.dept].filter(Boolean).join(" · "))}</span>` : ""}</span>
           <span class="text-xs text-slate-500 truncate max-w-[40%]">${esc(x.email) || "no email"}</span></label>`).join("")}
       </div>
@@ -2579,12 +2580,15 @@ async function saveImportedPeople(btn) {
       picked.slice(i, i + 400).forEach((x) => {
         const id = `imp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
         const type = x.type || fallback;
-        b.set(doc(db, "personnel", id), {
-          name: x.name.slice(0, 120), type, position: x.position || "",
+        const fields = {
+          type, position: x.position || "",
           subject: type === "teaching" && SUBJECTS.includes(x.dept) ? x.dept : "",
-          office: type === "nonteaching" ? x.dept : "", email: x.email.slice(0, 200),
-          by: state.user.email, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...demoMark()
-        });
+          office: type === "nonteaching" ? x.dept : "",
+          by: state.user.email, updatedAt: serverTimestamp(), ...demoMark()
+        };
+        // Already on the list: fill in / correct it (an account's own name and email are kept).
+        if (x.id) b.update(doc(db, "personnel", x.id), x.account ? fields : { ...fields, name: x.name.slice(0, 120), email: x.email.slice(0, 200) });
+        else b.set(doc(db, "personnel", id), { ...fields, name: x.name.slice(0, 120), email: x.email.slice(0, 200), createdAt: serverTimestamp() });
       });
       await b.commit();
     }
@@ -2592,7 +2596,8 @@ async function saveImportedPeople(btn) {
     closeModal();
     Object.assign(state.mon, { view: "personnel", q: "", ptype: "" });
     render();
-    toast(`${picked.length} personnel added to the Personnel list.`);
+    const upd = picked.filter((x) => x.id).length, add = picked.length - upd;
+    toast([add ? `${add} added` : "", upd ? `${upd} updated` : ""].filter(Boolean).join(", ") + " on the Personnel list.");
   } catch (e) { btn.disabled = false; toast(errorText(e), "error"); }
 }
 

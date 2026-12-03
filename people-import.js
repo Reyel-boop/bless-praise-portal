@@ -46,7 +46,8 @@ function pickEmail(...vals) {
 /**
  * Rows of cells (first row = headers) → people to add.
  * `existing`: the current personnel list (to skip people already on it).
- * Returns { people: [{name, email, key, type, position, dept}], already: [names], merged: count, error }.
+ * Returns { people: [{name, email, key, type, position, dept, id?}], already: [names], merged: count, updates: count, error }.
+ * A person with an `id` is already on the list and is updated.
  */
 export function readPeople(rows, existing = []) {
   const hi = rows.findIndex((r) => r.some((c) => /name/i.test(clean(c))));
@@ -95,14 +96,23 @@ export function readPeople(rows, existing = []) {
     if (same.length > 1) { const keep = same.find(owner) || same[same.length - 1]; same.forEach((q) => { if (q !== keep) q.email = ""; }); }
   }
 
-  const onList = new Set(), mails = new Set();
-  existing.forEach((x) => { onList.add(nameKey(x.name)); if (x.email) mails.add(String(x.email).toLowerCase()); });
-  const already = people.filter((p) => onList.has(p.key) || (p.email && mails.has(p.email)));
-  return {
-    people: people.filter((p) => !already.includes(p)).sort((a, b) => a.name.localeCompare(b.name)),
-    already: already.map((p) => p.name).sort(),
-    merged
-  };
+  // Someone already on the list: an imported entry is updated from the file; an account's own entry only gets
+  // the type, position and subject filled in when it has no position yet. Anyone else on the list is skipped.
+  const byName = new Map(), byMail = new Map();
+  existing.forEach((x) => { byName.set(nameKey(x.name), x); if (x.email) byMail.set(String(x.email).toLowerCase(), x); });
+  const fresh = [], updates = [], already = [];
+  for (const p of people) {
+    const x = byName.get(p.key) || (p.email && byMail.get(p.email));
+    if (!x) { fresh.push(p); continue; }
+    const imported = String(x.id || "").startsWith("imp_");
+    const changes = p.type || p.position || p.dept;
+    const differs = (p.type && p.type !== x.type) || (p.position && p.position !== (x.position || "")) || (p.dept && p.dept !== (x.subject || x.office || ""))
+      || (imported && p.email && p.email !== (x.email || ""));
+    if (changes && differs && (imported || !x.position)) updates.push({ ...p, id: x.id, name: imported ? p.name : x.name, email: imported ? p.email : x.email || "", account: !imported });
+    else already.push(p.name);
+  }
+  const byNm = (a, b) => a.name.localeCompare(b.name);
+  return { people: [...fresh.sort(byNm), ...updates.sort(byNm)], already: already.sort(), merged, updates: updates.length };
 }
 
 /** Imported entries whose person now has an account entry (same email or name) are hidden: the account's entry is used. */
