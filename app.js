@@ -1688,7 +1688,7 @@ function watch(key, ref, set) {
 function startMonitoring() {
   const p = state.perms;
   if (!p) return;
-  if (p.hr || p.dll) watch("personnel", query(collection(db, "personnel"), ...demoOnly()), (d) => { state.personnel = dropJoined(d); });
+  if (p.hr || p.dll) watch("personnel", query(collection(db, "personnel"), ...demoOnly()), (d) => { state.personnelRaw = d; state.personnel = dropJoined(d); });
   if (p.clinic || p.hr) watchSections();
   if (p.clinic) watch("aor", query(collection(db, "aor"), ...demoOnly()), (d) => {
     state.aor = Object.fromEntries(Object.values(d).filter((x) => isDay(x.week) && !!x.demo === isDemoUser()).map((x) => [x.week, x]));
@@ -2516,6 +2516,7 @@ function monPersonnel() {
       <input id="mon-q" data-act="mon-q" value="${esc(f.q)}" placeholder="Search name, position, subject or office" class="${inputCls} flex-1 min-w-[180px]">
       ${p.hr ? selectBox("mon-ptype", "mon-ptype", [["", "All personnel"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]], f.ptype) : ""}
       ${p.hr ? `<button type="button" data-act="people-import" class="${btnLight}"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Import from Excel</button>` : ""}
+      ${p.hr && importedIds().length ? `<button type="button" data-act="people-unimport" class="${btnLight} !text-red-700"><i data-lucide="trash-2" class="w-4 h-4"></i>Remove imported (${importedIds().length})</button>` : ""}
     </div>
     <p class="text-xs text-slate-500 mb-3"><i data-lucide="info" class="w-3.5 h-3.5 inline -mt-0.5"></i>
       People appear here when they <strong class="text-slate-700">create an account</strong> and choose their position${p.hr ? `, or when you <strong class="text-slate-700">import them from an Excel list</strong>` : ""}.${p.hr ? "" : ` Showing teachers in your subject areas: <strong class="text-slate-700">${esc(p.subjects.join(", "))}</strong>.`}</p>
@@ -2535,6 +2536,30 @@ function monPersonnel() {
 }
 
 // ----- Import personnel from an Excel list (people-import.js reads the file) -----
+const importedIds = () => Object.keys(state.personnelRaw || {}).filter((id) => id.startsWith("imp_"));
+function confirmUnimport() {
+  const n = importedIds().length;
+  if (!n) return toast("There are no imported entries.", "warn");
+  openModal(`${modalHead("Remove imported personnel?", `${n} entr${n === 1 ? "y" : "ies"} added from Excel`)}
+    <div class="px-6 pb-4 text-sm text-slate-600 space-y-2">
+      <p>Everyone added with <strong>Import from Excel</strong> is removed from the Personnel list. People who created their own account stay.</p>
+      <p class="text-xs text-slate-500">Attendance and ILAW records already saved keep the person's name.</p>
+    </div>
+    ${modalFoot("people-unimport-yes", `Remove ${n}`)}`);
+}
+async function removeImported(btn) {
+  const ids = importedIds();
+  btn.disabled = true;
+  try {
+    for (let i = 0; i < ids.length; i += 400) {
+      const b = writeBatch(db);
+      ids.slice(i, i + 400).forEach((id) => b.delete(doc(db, "personnel", id)));
+      await b.commit();
+    }
+    closeModal();
+    toast(`${ids.length} imported entr${ids.length === 1 ? "y" : "ies"} removed.`);
+  } catch (e) { btn.disabled = false; toast(errorText(e), "error"); }
+}
 async function importPeopleFile(input) {
   const file = input.files && input.files[0];
   input.value = "";
@@ -4362,6 +4387,8 @@ document.addEventListener("click", async (e) => {
     case "person-edit": openPerson(el.dataset.id); break;
     case "person-save": savePerson(el.dataset.id); break;
     case "imp-save": saveImportedPeople(el); break;
+    case "people-unimport": confirmUnimport(); break;
+    case "people-unimport-yes": removeImported(el); break;
     case "people-import": {
       // The file box lives outside the page: the page redraws on live updates, which would lose the chosen file.
       const inp = document.createElement("input");
