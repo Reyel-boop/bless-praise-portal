@@ -280,6 +280,7 @@ export const POSITIONS = {
     ...levels("Master Teacher", 5),
     ...levels("Head Teacher", 6),
     ...levels("School Principal", 4),
+    "Assistant to the Principal",
     "Other teaching position"
   ],
   nonteaching: [
