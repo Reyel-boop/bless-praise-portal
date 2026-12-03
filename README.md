@@ -90,6 +90,19 @@ under **Monitoring → Personnel**. Positions and offices are listed in `data.js
 
 Subject areas and kinds of absence are listed in `data.js`. If you change the subject areas, also change `subjects()` in `firestore.rules` and publish the rules.
 
+## Uploaded records (admins)
+**Monitoring → Uploaded records.** The admins collect the paper monitoring sheets and enter them here; nobody else needs to.
+
+- **DLL-ILAW submissions** (one sheet per department, including SHS): upload the photo, choose the department, set week 1 and the number of weeks,
+  then type the date each teacher submitted per week (`6/15`; `✓` = signed with no date; blank = none). On time = on or before that week's Monday.
+  The ranking (weeks submitted → on time → fewest days late) updates as you type. **Print report** gives the ranking, the colour-coded weekly log,
+  notes, signatories and the photos. **All departments: top teachers** lists every department's top three.
+- **Cleanest classroom**: upload the photo, type the period and the number of rated weeks, then each section's total points per grade level.
+  The report ranks each grade level and names the top classroom overall.
+- **WATCH attendance**: set up once a photo of the WATCH sheet is shared.
+
+Photos are shrunk to about 0.5–0.9 MB and kept in `recordPhotos` (one per document). Rules: `records` and `recordPhotos` are admin-only.
+
 ## Changing MOVs
 Edit the lists in `data.js` and upload it again. Items are matched by position, so add new items **at the end** of a list
 to keep existing ticks lined up. If you add a new award, also add its key to `awardKeys()` in `firestore.rules` and publish the rules.

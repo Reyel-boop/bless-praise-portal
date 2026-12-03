@@ -12,6 +12,7 @@ import { initFx, enterView, reveal, constellation } from "./fx.js";
 import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js";
 import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js";
 import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js";
 import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js";
 
 // ---------- Helpers ----------
@@ -147,7 +148,8 @@ const state = {
   // Monitoring (see the Monitoring section below)
   awardees: null, awAdmin: null, awDraft: null,
   ai: null, perms: null, mon: null, rep: null, score: null, request: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", headPlans: {}, headsKey: "", me: null, meLoaded: false,
-  sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {}
+  sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {},
+  records: {}, recEdit: null, recPhotos: {}, recKind: "ilaw", recDirty: false
 };
 let auth, db;
 
@@ -171,7 +173,8 @@ async function onUser(u) {
     user: u, role: null, profile: null, mustChange: false, app: null, review: null, loaded: false, myApps: {}, myReviews: {}, cur: null,
     apps: {}, reviews: {}, selected: null, drafts: {}, tab: "main", unsubs: [], linkDrafts: {}, folderDraft: null, folderCheck: null, checking: false,
     ai: null, myPlans: {}, planId: null, planEdit: null, weekPlans: {}, plansKey: "", headPlans: {}, headsKey: "", perms: null, mon: freshMon(), rep: freshRep(), score: { from: schoolYearStart(), to: todayIso(), ptype: "teaching", key: "", loading: false }, request: null, me: null, meLoaded: false,
-    sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {}
+    sections: null, personnel: {}, attendance: {}, aor: {}, dll: {}, monitors: {}, requests: {}, dllDrafts: {}, watches: {},
+  records: {}, recEdit: null, recPhotos: {}, recKind: "ilaw", recDirty: false
   });
   if (!u) { state.authMode = "login"; return render(); }
   if (!u.emailVerified) return render();
@@ -292,6 +295,7 @@ function render() {
   else if (state.tab === "monitor" && state.perms) renderMonitor();
   else if (state.tab === "reports" && state.perms) renderReports();
   else if (state.tab === "scores" && state.perms && state.perms.admin) renderScores();
+  else if (state.tab === "records" && state.perms && state.perms.admin) renderRecords();
   else if (state.tab === "plans") renderPlans();
   else if (state.tab === "showcase" && state.role === "admin") renderShowcaseAdmin();
   else if (state.tab === "ai") renderAi();
@@ -339,7 +343,7 @@ function renderHeader() {
     // Lesson planning and ILAW Assist: admins and all teaching personnel (everyone not set as non-teaching).
     if (state.role === "admin" || myPType() !== "nonteaching") groups.push(["Teacher tools", [["plans", "Lesson planning", "notebook-pen"], ["ai", `ILAW Assist${state.ai && state.ai.me ? ` (${state.ai.me.credits})` : ""}`, "sparkles"]]]);
     if (state.perms) groups.push(["Monitoring", [["monitor", "Monitoring", "clipboard-check"], ["reports", "Reports", "printer"],
-      ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"]] : [])]]);
+      ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"], ["records", "Uploaded records", "upload"]] : [])]]);
     groups.push(["Help", [["guide", "Guidelines", "book-open"]]]);
   }
   let i = 0;
@@ -3702,6 +3706,396 @@ async function moveAwardee(id, step) {
   }
 }
 // ---------- Events ----------
+
+// ---------- Uploaded records (admins): photos of the paper monitoring sheets + the results typed from them ----------
+// records/{id}       { kind: "ilaw" | "clean", title, term, weeks | ratedWeeks + period, rows, notes, sigs, photos, by, updatedAt }
+// recordPhotos/{id}  { recordId, photo (JPEG data URL), by, createdAt }   One per photo (a Firestore document holds up to 1 MB).
+const REC_KINDS = [
+  ["ilaw", "DLL-ILAW submissions", "notebook-pen"],
+  ["clean", "Cleanest classroom", "sparkles"],
+  ["watch", "WATCH attendance", "clock"]
+];
+const ILAW_DEPTS = ["English", "Filipino", "Mathematics", "Science", "Araling Panlipunan", "MAPEH", "TLE", "Values Education", "SHS Grade 11", "SHS Grade 12"];
+const DEFAULT_SIGS = [
+  { role: "Prepared by", name: "", title: "Coordinator" },
+  { role: "Checked by", name: "EMELI P. INFIESTO", title: "JHS Academic Head" },
+  { role: "Reviewed by", name: "MICHAEL S. RUBINO", title: "Assistant to the School Principal" },
+  { role: "Noted by", name: "BEHNJO S. MARTIN", title: "School Principal" }
+];
+const CELL_CLS = { ontime: "bg-emerald-50 border-emerald-300", late: "bg-amber-50 border-amber-300", nodate: "bg-slate-100 border-slate-300", none: "bg-white border-slate-300" };
+
+function watchRecords() {
+  if (state.watches.records) return;
+  watch("records", query(collection(db, "records"), ...demoOnly()), (d) => { state.records = d; });
+}
+const recList = (kind) => Object.values(state.records || {}).filter((r) => r.kind === kind)
+  .sort((a, b) => (tsDate(b.updatedAt) || 0) - (tsDate(a.updatedAt) || 0));
+const recPeriod = (r) => (r.kind === "ilaw"
+  ? (r.weeks && r.weeks.length ? `${fmtDay(r.weeks[0], { month: "short", day: "numeric" })} – ${fmtDay(addDays(r.weeks[r.weeks.length - 1], 4))} · ${r.weeks.length} week${r.weeks.length === 1 ? "" : "s"}` : "No weeks yet")
+  : `${r.period || "—"} · ${r.ratedWeeks || "?"} rated weeks`);
+
+function newRecord(kind) {
+  const id = doc(collection(db, "records")).id;
+  const base = { id, kind, isNew: true, notes: "", sigs: DEFAULT_SIGS.map((s) => ({ ...s })), photos: 0 };
+  state.recEdit = kind === "ilaw"
+    ? { ...base, title: "", term: "Term 1", weeks: mondays(mondayOf(todayIso()), 10), rows: [{ name: "", grade: "", cells: [] }] }
+    : { ...base, title: "Cleanest Classroom", period: "", ratedWeeks: 12, rows: [] };
+  if (kind === "clean") fillSections(true);
+  state.recPhotos = {}; state.recDirty = false;
+  render();
+}
+async function openRecord(id) {
+  const r = state.records[id];
+  if (!r) return;
+  state.recEdit = JSON.parse(JSON.stringify({ ...r, updatedAt: null }));
+  state.recDirty = false;
+  state.recPhotos = {};
+  render();
+  try {
+    const snap = await getDocs(query(collection(db, "recordPhotos"), ...demoOnly(where("recordId", "==", id))));
+    snap.forEach((d) => { state.recPhotos[d.id] = { id: d.id, ...d.data() }; });
+    render();
+  } catch (e) { toast(errorText(e), "error"); }
+}
+function closeRecord() {
+  const r = state.recEdit;
+  if (r && state.recDirty && !confirm("You have unsaved changes on this sheet. Leave without saving?")) return;
+  // A new sheet that was never saved: its photos go too.
+  if (r && r.isNew && !state.records[r.id]) Object.keys(state.recPhotos || {}).forEach((pid) => deleteDoc(doc(db, "recordPhotos", pid)).catch(() => undefined));
+  state.recEdit = null; state.recPhotos = {}; state.recDirty = false;
+  render();
+}
+function recTouch() {
+  state.recDirty = true;
+  const b = $("#rec-save");
+  if (b) { b.disabled = false; b.classList.remove("opacity-40"); b.innerHTML = `<i data-lucide="save" class="w-4 h-4"></i>Save changes`; icons(); }
+}
+
+async function saveRecord() {
+  const r = state.recEdit;
+  if (!r) return;
+  if (!String(r.title || "").trim()) return toast(r.kind === "ilaw" ? "Choose the department first." : "Write a title first.", "warn");
+  const clean = (s, n) => String(s ?? "").trim().slice(0, n);
+  const data = {
+    kind: r.kind, title: clean(r.title, 120), notes: clean(r.notes, 3000),
+    sigs: (r.sigs || []).slice(0, 6).map((s) => ({ role: clean(s.role, 40), name: clean(s.name, 120), title: clean(s.title, 120) })),
+    photos: Object.keys(state.recPhotos || {}).length, by: state.user.email, updatedAt: serverTimestamp(), ...demoMark()
+  };
+  if (r.kind === "ilaw") {
+    data.term = clean(r.term, 80);
+    data.weeks = (r.weeks || []).filter(isDay).slice(0, 30);
+    data.rows = (r.rows || []).filter((x) => clean(x.name, 120)).slice(0, 80)
+      .map((x) => ({ name: clean(x.name, 120), grade: clean(x.grade, 20), cells: data.weeks.map((_, i) => clean((x.cells || [])[i], 30)) }));
+  } else {
+    data.period = clean(r.period, 120);
+    data.ratedWeeks = Math.max(1, Math.min(60, Number(r.ratedWeeks) || 1));
+    data.rows = (r.rows || []).filter((x) => clean(x.section, 80)).slice(0, 120)
+      .map((x) => ({ grade: GRADES.includes(String(x.grade)) ? String(x.grade) : "7", section: clean(x.section, 80), adviser: clean(x.adviser, 120), points: clean(x.points, 12) }));
+  }
+  try {
+    await setDoc(doc(db, "records", r.id), data);
+    r.isNew = false; state.recDirty = false;
+    toast("Saved.");
+    render();
+  } catch (e) { toast(errorText(e), "error"); }
+}
+async function deleteRecord(id) {
+  try {
+    const snap = await getDocs(query(collection(db, "recordPhotos"), ...demoOnly(where("recordId", "==", id))));
+    const b = writeBatch(db);
+    snap.forEach((d) => b.delete(d.ref));
+    b.delete(doc(db, "records", id));
+    await b.commit();
+    closeModal(); toast("Sheet deleted."); render();
+  } catch (e) { toast(errorText(e), "error"); }
+}
+async function addRecordPhotos(input) {
+  const r = state.recEdit;
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (!r || !files.length) return;
+  for (const f of files) {
+    try {
+      toast(`Uploading ${f.name}…`);
+      const photo = await shrinkPhoto(f);
+      const ref = doc(collection(db, "recordPhotos"));
+      await setDoc(ref, { recordId: r.id, photo, by: state.user.email, createdAt: serverTimestamp(), ...demoMark() });
+      state.recPhotos[ref.id] = { id: ref.id, recordId: r.id, photo };
+      // Keep the photo count on a saved sheet right.
+      if (state.records[r.id]) await updateDoc(doc(db, "records", r.id), { photos: Object.keys(state.recPhotos).length, updatedAt: serverTimestamp() });
+    } catch (e) { toast(e.message || errorText(e), "error"); }
+  }
+  toast("Photo saved.");
+  render();
+}
+async function removeRecordPhoto(pid) {
+  if (!confirm("Remove this photo?")) return;
+  try {
+    await deleteDoc(doc(db, "recordPhotos", pid));
+    delete state.recPhotos[pid];
+    const r = state.recEdit;
+    if (r && state.records[r.id]) await updateDoc(doc(db, "records", r.id), { photos: Object.keys(state.recPhotos).length, updatedAt: serverTimestamp() });
+    render();
+  } catch (e) { toast(errorText(e), "error"); }
+}
+function openRecordPhoto(pid) {
+  const p = state.recPhotos[pid];
+  if (!p) return;
+  const w = window.open("", "_blank");
+  if (!w) return toast("Allow pop-ups to open the photo.", "warn");
+  w.document.write(`<!DOCTYPE html><title>Monitoring sheet photo</title><body style="margin:0;background:#111;display:grid;place-items:center"><img src="${p.photo}" style="max-width:100%;height:auto"></body>`);
+  w.document.close();
+}
+// Cleanest classroom: one empty row per section on the list (Monitoring → AOR sections), per grade level.
+function fillSections(quiet) {
+  const r = state.recEdit;
+  if (!r || r.kind !== "clean") return;
+  const have = new Set(r.rows.map((x) => `${x.grade}|${x.section.toLowerCase()}`));
+  let n = 0;
+  for (const g of GRADES) for (const s of sectionsOf(g)) {
+    if (have.has(`${g}|${String(s).toLowerCase()}`)) continue;
+    r.rows.push({ grade: g, section: String(s), adviser: "", points: "" }); n++;
+  }
+  if (!quiet) { if (n) recTouch(); toast(n ? `${n} section${n === 1 ? "" : "s"} added from the list.` : "Every section on the list is already here.", n ? "ok" : "warn"); render(); }
+}
+
+function renderRecords() {
+  watchRecords();
+  if (state.recEdit) return (main.innerHTML = state.recEdit.kind === "ilaw" ? recIlawEditor() : recCleanEditor());
+  const kind = state.recKind || "ilaw";
+  const tabs = REC_KINDS.map(([k, t, icon]) => `<button data-act="rec-kind" data-kind="${k}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors ${kind === k ? "bg-brand-50 text-brand-950 border-black/20 shadow-sm" : "text-brand-600 border-transparent hover:bg-brand-100 hover:text-brand-950"}"><i data-lucide="${icon}" class="w-4 h-4"></i>${t}</button>`).join("");
+  let body;
+  if (kind === "watch") {
+    body = panel(empty(`The WATCH attendance sheet (We Advocate Time Consciousness and Honesty) is set up once a photo of the sheet is shared. Until then, attendance stays under Monitoring → Attendance.`));
+  } else {
+    const list = recList(kind);
+    body = `<div class="flex flex-wrap gap-2 mb-4">
+        <button data-act="rec-new" data-kind="${kind}" class="${btnDark}"><i data-lucide="upload" class="w-4 h-4"></i>${kind === "ilaw" ? "New DLL-ILAW sheet" : "New cleanest classroom sheet"}</button>
+        ${kind === "ilaw" && list.length ? `<button data-act="rec-summary" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>All departments: top teachers</button>` : ""}
+      </div>
+      ${panel(panelHead(`${kind === "ilaw" ? "DLL-ILAW submission sheets" : "Cleanest classroom sheets"} · ${list.length}`) + (list.length
+        ? table(["Sheet", "Period", "Entries", "Photos", ""], list.map((r) => `<tr>
+            <td class="px-4 py-3"><button data-act="rec-open" data-id="${esc(r.id)}" class="font-semibold text-slate-900 hover:underline text-left">${esc(r.title)}${r.term ? ` <span class="font-normal text-slate-500">· ${esc(r.term)}</span>` : ""}</button>
+              <div class="text-xs text-slate-500">Saved ${fmtWhen(tsDate(r.updatedAt)) || "just now"}</div></td>
+            <td class="px-4 py-3 text-xs text-slate-600">${esc(recPeriod(r))}</td>
+            <td class="px-4 py-3 text-sm">${(r.rows || []).length} ${kind === "ilaw" ? "teachers" : "sections"}</td>
+            <td class="px-4 py-3 text-sm">${r.photos || 0}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-right">
+              <button data-act="rec-open" data-id="${esc(r.id)}" class="${btnLight}"><i data-lucide="pencil" class="w-4 h-4"></i>Open</button>
+              <button data-act="rec-print" data-id="${esc(r.id)}" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>Report</button>
+              <button data-act="rec-del" data-id="${esc(r.id)}" title="Delete" class="p-1.5 rounded-md text-red-500 hover:text-red-700 hover:bg-red-50 transition"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+            </td></tr>`))
+        : empty(`No sheets yet. Click <b>${kind === "ilaw" ? "New DLL-ILAW sheet" : "New cleanest classroom sheet"}</b>, upload the photo, and type the results.`)))}`;
+  }
+  main.innerHTML = `${pageHead("Uploaded records", "upload", "Upload the photo of a paper monitoring sheet, type its results, and print the report")}
+    <div class="flex flex-wrap gap-2 mb-5">${tabs}</div>${body}`;
+}
+
+// Shared top of both editors: back, save, report, photos, signatories, notes.
+function recTop(r, what) {
+  const saved = !!state.records[r.id];
+  return `<div class="flex flex-wrap items-center gap-2 mb-4">
+      <button data-act="rec-close" class="${btnLight}"><i data-lucide="arrow-left" class="w-4 h-4"></i>All sheets</button>
+      <span class="flex-1"></span>
+      <button id="rec-save" data-act="rec-save" ${state.recDirty || !saved ? "" : "disabled"} class="${btnDark} ${state.recDirty || !saved ? "" : "opacity-40"}"><i data-lucide="save" class="w-4 h-4"></i>${saved ? (state.recDirty ? "Save changes" : "Saved") : "Save sheet"}</button>
+      <button data-act="rec-print" data-id="${esc(r.id)}" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>Print report</button>
+    </div>
+    ${panel(`${panelHead(`Photos of the ${what}`, `<label class="${btnLight} cursor-pointer"><i data-lucide="camera" class="w-4 h-4"></i>Upload photo<input type="file" accept="image/*" multiple data-act="rec-photo" class="sr-only"></label>`)}
+      <div class="px-5 pb-4 flex flex-wrap gap-3">${Object.values(state.recPhotos || {}).map((p) => `<div class="relative">
+          <button data-act="rec-photo-open" data-id="${esc(p.id)}" title="Open the photo"><img src="${p.photo}" alt="Monitoring sheet photo" class="h-28 w-auto rounded-lg border border-slate-300 object-cover"></button>
+          <button data-act="rec-photo-del" data-id="${esc(p.id)}" title="Remove" class="absolute -top-2 -right-2 bg-white rounded-full border border-slate-300 p-1 text-red-600 hover:bg-red-50"><i data-lucide="x" class="w-3.5 h-3.5"></i></button></div>`).join("")
+        || `<p class="text-sm text-slate-500">No photo yet. Take a clear photo of the whole sheet and upload it here; it is kept with the results as proof.</p>`}</div>`)}`;
+}
+function recBottom(r) {
+  return `<div class="grid lg:grid-cols-2 gap-4 mt-5">
+    ${panel(`${panelHead("Notes on the report")}<div class="px-5 pb-5"><textarea id="rec-notes" data-act="rec-field" data-k="notes" rows="4" maxlength="3000" placeholder="For example: Week 1 was the opening block and is not counted." class="w-full ${inputCls}">${esc(r.notes || "")}</textarea></div>`)}
+    ${panel(`${panelHead("Signatories")}<div class="px-5 pb-5 space-y-2">${(r.sigs || []).map((s, i) => `<div class="grid grid-cols-[6.5rem_1fr_1fr] gap-2 items-center">
+        <span class="text-xs font-semibold text-slate-600">${esc(s.role)}</span>
+        <input id="rec-sn-${i}" data-act="rec-sig" data-i="${i}" data-k="name" value="${esc(s.name)}" placeholder="Name" maxlength="120" class="${inputCls}">
+        <input id="rec-st-${i}" data-act="rec-sig" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Position" maxlength="120" class="${inputCls}"></div>`).join("")}</div>`)}
+  </div>`;
+}
+
+function ilawSummaryHtml(r) {
+  const rows = scoreIlaw(r);
+  if (!rows.length) return empty("Type the teachers' names and dates to see the ranking.");
+  return table(["Rank", "Teacher", "Submitted", "On time", "Late", "Days late", "No date", "Missing"], rows.map((x) => `<tr>
+    <td class="px-4 py-2 font-bold">${x.rank}</td><td class="px-4 py-2">${esc(x.name)}${x.grade ? ` <span class="text-xs text-slate-500">(Gr. ${esc(x.grade)})</span>` : ""}</td>
+    <td class="px-4 py-2">${x.submitted} / ${(r.weeks || []).length}</td><td class="px-4 py-2 text-emerald-700 font-semibold">${x.ontime}</td>
+    <td class="px-4 py-2 text-amber-700">${x.late}</td><td class="px-4 py-2">${x.daysLate}</td><td class="px-4 py-2">${x.nodate}</td><td class="px-4 py-2 text-red-700">${x.missing}</td></tr>`));
+}
+function recIlawEditor() {
+  const r = state.recEdit;
+  const weeks = r.weeks || [];
+  const names = Object.values(state.personnel || {}).filter((x) => x.type === "teaching").map((x) => x.name).sort();
+  const cellInput = (row, i, w) => {
+    const v = (r.rows[row].cells || [])[i] || "";
+    const k = readCell(v, w).kind;
+    return `<td class="px-1 py-1"><input id="rc-${row}-${i}" data-act="rec-cell" data-row="${row}" data-i="${i}" value="${esc(v)}" maxlength="30" placeholder="m/d" title="Date submitted (e.g. 6/15). ✓ = signed, no date. Blank = none."
+      class="w-[4.6rem] text-xs text-center px-1.5 py-1.5 rounded-md border ${CELL_CLS[k]} focus:ring-1 focus:ring-blue-500"></td>`;
+  };
+  return `${pageHead(r.title ? `${esc(r.title)} · DLL-ILAW` : "New DLL-ILAW sheet", "notebook-pen", "Type the date each teacher submitted, week by week, exactly as written on the sheet")}
+    ${recTop(r, "monitoring sheet")}
+    <div class="mt-5">${panel(`${panelHead("The sheet")}
+      <div class="px-5 pb-4 grid sm:grid-cols-4 gap-3">
+        <div>${lbl("rec-title", "Department")}<input id="rec-title" list="rec-depts" data-act="rec-field" data-k="title" value="${esc(r.title)}" maxlength="120" placeholder="e.g. English" class="w-full ${inputCls}">
+          <datalist id="rec-depts">${ILAW_DEPTS.map((d) => `<option value="${esc(d)}">`).join("")}</datalist></div>
+        <div>${lbl("rec-term", "Term")}<input id="rec-term" data-act="rec-field" data-k="term" value="${esc(r.term || "")}" maxlength="80" placeholder="Term 1" class="w-full ${inputCls}"></div>
+        <div>${lbl("rec-first", "Week 1 starts")}<input id="rec-first" type="date" data-act="rec-first" value="${esc(weeks[0] || "")}" class="w-full ${inputCls}"></div>
+        <div>${lbl("rec-count", "Number of weeks")}<input id="rec-count" type="number" min="1" max="30" data-act="rec-count" value="${weeks.length}" class="w-full ${inputCls}"></div>
+      </div>
+      <p class="px-5 pb-3 text-xs text-slate-500">Each week's date is its Monday, the deadline. Skip a term break by changing a week's date in the table header. In a cell type the date written (<b>6/15</b>), <b>✓</b> if it is signed with no date, or leave it blank if nothing was submitted.</p>
+      <div class="overflow-x-auto px-3 pb-4"><table class="text-sm"><thead><tr class="text-[11px] uppercase text-slate-500">
+        <th class="text-left px-2 py-1.5">Teacher</th><th class="text-left px-1 py-1.5">Grade</th>
+        ${weeks.map((w, i) => `<th class="px-1 py-1.5"><div>Wk ${i + 1}</div><input id="rw-${i}" type="date" data-act="rec-week" data-i="${i}" value="${w}" title="Monday of week ${i + 1}" class="w-[7.2rem] text-[11px] px-1 py-1 rounded border border-slate-300 normal-case"></th>`).join("")}
+        <th></th></tr></thead>
+        <tbody>${r.rows.map((row, ri) => `<tr>
+          <td class="px-2 py-1"><input id="rn-${ri}" list="rec-names" data-act="rec-row" data-row="${ri}" data-k="name" value="${esc(row.name)}" maxlength="120" placeholder="Name of teacher" class="w-56 text-sm px-2 py-1.5 rounded-md border border-slate-300"></td>
+          <td class="px-1 py-1"><input id="rg-${ri}" data-act="rec-row" data-row="${ri}" data-k="grade" value="${esc(row.grade || "")}" maxlength="20" placeholder="7" class="w-14 text-sm px-2 py-1.5 rounded-md border border-slate-300"></td>
+          ${weeks.map((w, i) => cellInput(ri, i, w)).join("")}
+          <td class="px-1"><button data-act="rec-row-del" data-row="${ri}" title="Remove this teacher" class="p-1.5 rounded-md text-red-500 hover:bg-red-50"><i data-lucide="x" class="w-4 h-4"></i></button></td></tr>`).join("")}</tbody></table>
+        <datalist id="rec-names">${names.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+        <button data-act="rec-row-add" class="${btnLight} mt-3 ml-2"><i data-lucide="plus" class="w-4 h-4"></i>Add teacher</button>
+        <span class="ml-3 text-xs text-slate-500"><span class="inline-block w-3 h-3 rounded-sm bg-emerald-100 border border-emerald-300 align-middle"></span> on time
+          <span class="inline-block w-3 h-3 rounded-sm bg-amber-100 border border-amber-300 align-middle ml-2"></span> late
+          <span class="inline-block w-3 h-3 rounded-sm bg-slate-200 border border-slate-300 align-middle ml-2"></span> signed, no date</span>
+      </div>`)}</div>
+    <div class="mt-5">${panel(`${panelHead("Ranking (updates as you type)")}<div id="rec-summary">${ilawSummaryHtml(r)}</div>`)}</div>
+    ${recBottom(r)}`;
+}
+
+function recCleanEditor() {
+  const r = state.recEdit;
+  const res = rankClean(r);
+  const rankOf = new Map(res.grades.flatMap((g) => g.list.map((x) => [`${x.grade}|${x.section}`, x])));
+  return `${pageHead("Cleanest classroom", "sparkles", "Type each section's total points for the period, grade by grade")}
+    ${recTop(r, "ranking sheet")}
+    <div class="mt-5">${panel(`${panelHead("The sheet")}
+      <div class="px-5 pb-4 grid sm:grid-cols-3 gap-3">
+        <div>${lbl("rec-title", "Title")}<input id="rec-title" data-act="rec-field" data-k="title" value="${esc(r.title)}" maxlength="120" class="w-full ${inputCls}"></div>
+        <div>${lbl("rec-period", "Period")}<input id="rec-period" data-act="rec-field" data-k="period" value="${esc(r.period || "")}" maxlength="120" placeholder="June 29 – September 25, 2026" class="w-full ${inputCls}"></div>
+        <div>${lbl("rec-weeks", "Rated weeks")}<input id="rec-weeks" type="number" min="1" max="60" data-act="rec-field" data-k="ratedWeeks" value="${esc(r.ratedWeeks)}" class="w-full ${inputCls}"></div>
+      </div>
+      <div class="px-5 pb-4"><button data-act="rec-fill" class="${btnLight}"><i data-lucide="list-plus" class="w-4 h-4"></i>Add the sections from the list</button>
+        <span class="ml-2 text-xs text-slate-500">Weekly average = total ÷ rated weeks. Sections are ranked by total points within their grade level.</span></div>`)}</div>
+    <div class="grid lg:grid-cols-2 gap-4 mt-5">${GRADES.map((g) => {
+      const rows = r.rows.map((x, i) => [x, i]).filter(([x]) => String(x.grade) === g);
+      return panel(`${panelHead(`Grade ${g}`, `<button data-act="rec-sec-add" data-grade="${g}" class="${btnLight}"><i data-lucide="plus" class="w-4 h-4"></i>Section</button>`)}
+        ${rows.length ? `<div class="px-3 pb-3"><table class="w-full text-sm"><thead><tr class="text-[11px] uppercase text-slate-500"><th class="text-left px-1 py-1">Rank</th><th class="text-left px-1">Section</th><th class="text-left px-1">Adviser</th><th class="text-left px-1">Total points</th><th class="text-left px-1">Avg</th><th></th></tr></thead><tbody>
+          ${rows.map(([x, i]) => { const k = rankOf.get(`${g}|${String(x.section).trim()}`); return `<tr>
+            <td class="px-1 py-1 font-bold text-slate-700" id="rk-${i}">${k ? k.rank : ""}</td>
+            <td class="px-1 py-1"><input id="cs-${i}" data-act="rec-sec" data-row="${i}" data-k="section" value="${esc(x.section)}" maxlength="80" class="w-full text-sm px-2 py-1.5 rounded-md border border-slate-300"></td>
+            <td class="px-1 py-1"><input id="ca-${i}" data-act="rec-sec" data-row="${i}" data-k="adviser" value="${esc(x.adviser || "")}" maxlength="120" placeholder="optional" class="w-full text-sm px-2 py-1.5 rounded-md border border-slate-300"></td>
+            <td class="px-1 py-1"><input id="cp-${i}" data-act="rec-sec" data-row="${i}" data-k="points" value="${esc(x.points)}" inputmode="numeric" maxlength="12" placeholder="0" class="w-24 text-sm px-2 py-1.5 rounded-md border border-slate-300"></td>
+            <td class="px-1 py-1 text-xs text-slate-600" id="av-${i}">${k ? k.average.toFixed(1) : ""}</td>
+            <td><button data-act="rec-sec-del" data-row="${i}" title="Remove" class="p-1 rounded-md text-red-500 hover:bg-red-50"><i data-lucide="x" class="w-4 h-4"></i></button></td></tr>`; }).join("")}
+          </tbody></table></div>` : `<p class="px-5 pb-4 text-sm text-slate-500">No sections yet.</p>`}`);
+    }).join("")}</div>
+    ${recBottom(r)}`;
+}
+// After typing in the cleanest classroom table: refresh the ranks and averages without redrawing the page.
+function refreshCleanRanks() {
+  const r = state.recEdit;
+  const res = rankClean(r);
+  const rankOf = new Map(res.grades.flatMap((g) => g.list.map((x) => [`${x.grade}|${x.section}`, x])));
+  r.rows.forEach((x, i) => {
+    const k = rankOf.get(`${x.grade}|${String(x.section).trim()}`);
+    const a = document.getElementById(`rk-${i}`), b = document.getElementById(`av-${i}`);
+    if (a) a.textContent = k ? k.rank : "";
+    if (b) b.textContent = k ? k.average.toFixed(1) : "";
+  });
+}
+
+// ----- Printed reports -----
+const recSigs = (r) => (r.sigs || []).filter((s) => s.name || s.title).map((s) => [s.name, `${s.role}${s.title ? " · " + esc(s.title) : ""}`]);
+const recPhotosHtml = (photos) => (photos.length
+  ? photos.map((p, i) => `<figure style="margin:0 0 14px;break-inside:avoid"><img src="${p.photo}" alt="Photo ${i + 1}" style="width:100%;border:1px solid #cbd5e1;border-radius:6px"><figcaption class="muted" style="font-size:11px">Photo ${i + 1} of the original sheet</figcaption></figure>`).join("")
+  : `<div class="empty">No photo uploaded.</div>`);
+const CELL_STYLE = { ontime: "background:#dcfce7", late: "background:#fde68a", nodate: "background:#e2e8f0", none: "background:#fee2e2;color:#b91c1c" };
+
+function buildIlawRecordReport(r, photos) {
+  const weeks = r.weeks || [];
+  const rows = scoreIlaw(r);
+  const md = (s) => { const d = parseDay(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const period = weeks.length ? `${fmtDay(weeks[0])} – ${fmtDay(addDays(weeks[weeks.length - 1], 4))}` : "—";
+  const perfect = rows.filter((x) => weeks.length && x.ontime === weeks.length);
+  return reportDoc({
+    title: `${r.title} DLL-ILAW Submission Ranking`,
+    subtitle: `${r.term ? r.term + " · " : ""}Weeks 1–${weeks.length}. On time = submitted on or before the Monday of that week.`,
+    period, ref: `ILAW-${String(r.title).replace(/[^A-Za-z0-9]+/g, "").slice(0, 12).toUpperCase()}-${(weeks[0] || "").replace(/-/g, "")}`,
+    sections: [
+      ["Summary", `<div class="stats">${stat(rows.length, "Teachers")}${stat(weeks.length, "Weeks")}${stat(rows.reduce((n, x) => n + x.ontime, 0), "On-time submissions")}${stat(rows.reduce((n, x) => n + x.missing, 0), "Missing")}</div>`],
+      ["Ranking", `<p class="lead">Ranked by weeks submitted, then on-time submissions, then fewest total days late. Equal records share a rank.</p>` +
+        rptTable(["Rank", "Name of Teacher", "Grade", `Weeks Submitted (of ${weeks.length})`, "On Time", "Late", "Total Days Late", "Submitted, No Date", "Missing"],
+          rows.map((x) => `<tr${x.rank <= 3 ? ' style="background:#fef9c3"' : ""}><td class="num"><b>${x.rank}</b></td><td><b>${esc(x.name)}</b></td><td>${esc(x.grade) || "—"}</td>
+            <td class="mark">${x.submitted}</td><td class="mark">${x.ontime}</td><td class="mark">${x.late}</td><td class="mark">${x.daysLate}</td><td class="mark">${x.nodate}</td><td class="mark">${x.missing}</td></tr>`))],
+      ["Weekly Submission Log", `<div style="overflow-x:auto"><table class="movs" style="font-size:10.5px"><thead><tr><th>Name of Teacher</th>${weeks.map((w, i) => `<th style="text-align:center">Wk ${i + 1}<br>${fmtDay(w, { month: "short", day: "numeric" })}</th>`).join("")}</tr></thead><tbody>
+        ${rows.map((x) => `<tr><td><b>${esc(x.name)}</b></td>${x.cells.map((c) => `<td style="text-align:center;${CELL_STYLE[c.kind]}">${c.kind === "none" ? "—" : c.kind === "nodate" ? "✓" : md(c.date)}${c.kind === "late" ? `<br><span style="font-size:9px">${c.days}d late</span>` : ""}</td>`).join("")}</tr>`).join("")}
+        </tbody></table></div><p class="muted" style="font-size:11px">Green = on time · Yellow = late · Grey ✓ = submitted/signed, no date written · Red — = no submission recorded</p>`],
+      ["Perfect On-Time Record", perfect.length ? `<ol class="names">${perfect.map((x) => `<li>${esc(x.name)}</li>`).join("")}</ol>` : `<div class="empty">No teacher was on time every week.</div>`],
+      ...(r.notes ? [["Notes", `<p style="white-space:pre-line">${esc(r.notes)}</p>`]] : []),
+      ["Photos of the Monitoring Sheet", recPhotosHtml(photos)]
+    ],
+    sigs: recSigs(r)
+  });
+}
+function buildCleanRecordReport(r, photos) {
+  const res = rankClean(r);
+  return reportDoc({
+    title: r.title || "Cleanest Classroom",
+    subtitle: `Ranking per grade level · total points over ${res.weeks} rated weeks · weekly average = total ÷ ${res.weeks}`,
+    period: r.period || "—", ref: `CLEAN-${(r.period || "").replace(/[^0-9]/g, "").slice(0, 8) || "SY"}`,
+    sections: [
+      ...(res.top ? [["Top Classroom Overall", `<p class="lead"><b>${esc(res.top.section)}</b> (Grade ${esc(res.top.grade)})${res.top.adviser ? ` · ${esc(res.top.adviser)}` : ""} with <b>${res.top.points.toLocaleString("en-PH")}</b> points.</p>`]] : []),
+      ...res.grades.map((g) => [`Grade ${g.grade}`, rptTable(["Rank", "Section", "Adviser", "Total Points", "Weekly Average"],
+        g.list.map((x) => `<tr${x.rank <= 3 ? ' style="background:#fef9c3"' : ""}><td class="num"><b>${x.rank}</b></td><td><b>${esc(x.section)}</b></td><td>${esc(x.adviser) || "—"}</td>
+          <td class="mark">${x.points.toLocaleString("en-PH")}</td><td class="mark">${x.average.toFixed(1)}</td></tr>`))]),
+      ...(r.notes ? [["Notes", `<p style="white-space:pre-line">${esc(r.notes)}</p>`]] : []),
+      ["Photos of the Ranking Sheet", recPhotosHtml(photos)]
+    ],
+    sigs: recSigs(r)
+  });
+}
+// Every department's top three, for the awards.
+function buildIlawSummaryReport() {
+  const sheets = recList("ilaw").slice().sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const all = sheets.flatMap((s) => scoreIlaw(s).map((x) => ({ ...x, dept: s.title, weeks: (s.weeks || []).length })));
+  const perfect = all.filter((x) => x.weeks && x.ontime === x.weeks).sort(byName);
+  return reportDoc({
+    title: "DLL-ILAW Submission: Top Teachers", subtitle: "The top three of every department, from the uploaded monitoring sheets",
+    period: sheets.map((s) => s.term).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i).join(", ") || "School year", ref: "ILAW-TOP",
+    sections: [
+      ...sheets.map((s) => [`${esc(s.title)}${s.term ? ` · ${esc(s.term)}` : ""}`, rptTable(["Rank", "Teacher", "Weeks Submitted", "On Time", "Late", "Total Days Late"],
+        scoreIlaw(s).filter((x) => x.rank <= 3).map((x) => `<tr><td class="num"><b>${x.rank}</b></td><td><b>${esc(x.name)}</b></td><td class="mark">${x.submitted} / ${(s.weeks || []).length}</td><td class="mark">${x.ontime}</td><td class="mark">${x.late}</td><td class="mark">${x.daysLate}</td></tr>`))]),
+      ["On Time Every Week", perfect.length ? `<ol class="names">${perfect.map((x) => `<li>${esc(x.name)} <span class="muted">· ${esc(x.dept)}</span></li>`).join("")}</ol>` : `<div class="empty">No teacher was on time every week.</div>`]
+    ],
+    sigs: [["EMELI P. INFIESTO", "Checked by · JHS Academic Head"], ["MICHAEL S. RUBINO", "Reviewed by · Assistant to the School Principal"], ["BEHNJO S. MARTIN", "Noted by · School Principal"]]
+  });
+}
+async function printRecord(id) {
+  const r = state.recEdit && state.recEdit.id === id ? state.recEdit : state.records[id];
+  if (!r) return;
+  const w = window.open("", "_blank");
+  if (!w) return toast("Allow pop-ups to open the report.", "warn");
+  w.document.write(`<p style="font:14px system-ui;padding:20px">Preparing the report…</p>`);
+  let photos = Object.values(state.recEdit && state.recEdit.id === id ? state.recPhotos : {});
+  if (!photos.length && state.records[id] && state.records[id].photos) {
+    try {
+      const snap = await getDocs(query(collection(db, "recordPhotos"), ...demoOnly(where("recordId", "==", id))));
+      photos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (e) { toast(errorText(e), "error"); }
+  }
+  w.document.open();
+  w.document.write(r.kind === "ilaw" ? buildIlawRecordReport(r, photos) : buildCleanRecordReport(r, photos));
+  w.document.close();
+}
+function printIlawSummary() {
+  const w = window.open("", "_blank");
+  if (!w) return toast("Allow pop-ups to open the report.", "warn");
+  w.document.write(buildIlawSummaryReport());
+  w.document.close();
+}
+
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-close]")) return closeModal();
   if (e.target.id === "modal") return closeModal();
@@ -3718,7 +4112,37 @@ document.addEventListener("click", async (e) => {
       window.scrollTo({ top: 0, behavior: "smooth" });
       break;
     case "signout": await signOut(auth); break;
-    case "tab": state.tab = el.dataset.tab; render(); break;
+    case "tab":
+      if (state.tab === "records" && state.recEdit && el.dataset.tab !== "records") {
+        if (state.recDirty && !confirm("You have unsaved changes on this sheet. Leave without saving?")) break;
+        state.recDirty = false; closeRecord();
+      }
+      state.tab = el.dataset.tab; render(); break;
+    // Uploaded records
+    case "rec-kind": state.recKind = el.dataset.kind; render(); break;
+    case "rec-new": newRecord(el.dataset.kind); break;
+    case "rec-open": openRecord(el.dataset.id); break;
+    case "rec-close": closeRecord(); break;
+    case "rec-save": saveRecord(); break;
+    case "rec-print": printRecord(el.dataset.id); break;
+    case "rec-summary": printIlawSummary(); break;
+    case "rec-del": {
+      const r = state.records[el.dataset.id] || {};
+      openModal(`<div class="p-6 space-y-2"><h3 class="text-lg font-bold">Delete this sheet?</h3><p class="text-sm text-slate-600">${esc(r.title || "")} with its typed results and photos will be deleted. This cannot be undone.</p></div>
+        <div class="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex justify-end gap-2"><button data-close class="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900">Cancel</button>
+        <button data-act="rec-del-yes" data-id="${esc(el.dataset.id)}" class="inline-flex items-center px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold">Delete</button></div>`);
+      break;
+    }
+    case "rec-del-yes": deleteRecord(el.dataset.id); break;
+    case "rec-photo-open": openRecordPhoto(el.dataset.id); break;
+    case "rec-photo-del": removeRecordPhoto(el.dataset.id); break;
+    case "rec-row-add": if (state.recEdit) { state.recEdit.rows.push({ name: "", grade: "", cells: [] }); recTouch(); render(); } break;
+    case "rec-row-del":
+      if (state.recEdit && confirm("Remove this teacher from the sheet?")) { state.recEdit.rows.splice(Number(el.dataset.row), 1); recTouch(); render(); }
+      break;
+    case "rec-fill": fillSections(false); break;
+    case "rec-sec-add": if (state.recEdit) { state.recEdit.rows.push({ grade: el.dataset.grade, section: "", adviser: "", points: "" }); recTouch(); render(); } break;
+    case "rec-sec-del": if (state.recEdit) { state.recEdit.rows.splice(Number(el.dataset.row), 1); recTouch(); render(); } break;
     case "aw-tap":
       // Touch screens have no hover: a tap shows the colour photo.
       if (matchMedia("(hover: none)").matches) {
@@ -3917,6 +4341,19 @@ document.addEventListener("change", (e) => {
     case "score-date": if (isDay(el.value)) { state.score[el.dataset.i === "0" ? "from" : "to"] = el.value; render(); } break;
     case "rep-month": if (/^\d{4}-\d{2}$/.test(el.value)) state.rep.att = monthRange(el.value); break;
     case "rep-subject": state.rep.dllSubject = el.value; break;
+    // Uploaded records
+    case "rec-photo": addRecordPhotos(el); break;
+    case "rec-first":
+      if (state.recEdit && isDay(el.value)) { state.recEdit.weeks = mondays(el.value, Math.max(1, state.recEdit.weeks.length)); recTouch(); render(); }
+      break;
+    case "rec-count": if (state.recEdit) {
+      const r = state.recEdit, n = Math.max(1, Math.min(30, Number(el.value) || 1));
+      const extra = r.weeks.length ? mondays(addDays(r.weeks[r.weeks.length - 1], 7), Math.max(0, n - r.weeks.length)) : mondays(mondayOf(todayIso()), n);
+      r.weeks = r.weeks.slice(0, n).concat(r.weeks.length ? extra : []).slice(0, n);
+      if (!r.weeks.length) r.weeks = extra;
+      recTouch(); render();
+    } break;
+    case "rec-week": if (state.recEdit && isDay(el.value)) { state.recEdit.weeks[Number(el.dataset.i)] = mondayOf(el.value); recTouch(); render(); } break;
   }
 });
 
@@ -3931,6 +4368,23 @@ document.addEventListener("input", (e) => {
   if (el.dataset.act === "plan-slabel" && state.planEdit) { state.planEdit.sessions[Number(el.dataset.i)] = el.value; savePlanSoon(); }
   if (el.dataset.act === "dll-remarks") { (state.dllDrafts[el.dataset.pid] ||= {}).remarks = el.value; render(); }
   if (el.dataset.act === "att-time") $("#att-late-calc").innerHTML = lateText(el.value);
+  // Uploaded records: typing never redraws the page (photos are large); only the ranking updates.
+  const rec = state.recEdit;
+  if (rec && el.dataset.act && el.dataset.act.startsWith("rec-")) {
+    const a = el.dataset.act;
+    if (a === "rec-field") { rec[el.dataset.k] = el.value; recTouch(); if (rec.kind === "clean" && el.dataset.k === "ratedWeeks") refreshCleanRanks(); }
+    if (a === "rec-sig") { rec.sigs[Number(el.dataset.i)][el.dataset.k] = el.value; recTouch(); }
+    if (a === "rec-row") { rec.rows[Number(el.dataset.row)][el.dataset.k] = el.value; recTouch(); const box = $("#rec-summary"); if (box) box.innerHTML = ilawSummaryHtml(rec); }
+    if (a === "rec-cell") {
+      const row = rec.rows[Number(el.dataset.row)], i = Number(el.dataset.i);
+      (row.cells ||= [])[i] = el.value;
+      for (const c of Object.values(CELL_CLS).join(" ").split(" ")) el.classList.remove(c);
+      el.classList.add(...CELL_CLS[readCell(el.value, rec.weeks[i]).kind].split(" "));
+      recTouch();
+      const box = $("#rec-summary"); if (box) box.innerHTML = ilawSummaryHtml(rec);
+    }
+    if (a === "rec-sec") { rec.rows[Number(el.dataset.row)][el.dataset.k] = el.value; recTouch(); refreshCleanRanks(); }
+  }
 });
 
 document.addEventListener("submit", (e) => {

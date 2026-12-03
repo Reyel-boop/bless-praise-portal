@@ -15,6 +15,8 @@ rules_version = '2';
 //   attendance/{id}       Absences and tardiness. Head / Master Teachers (formerly HR).
 //   aor/{week}            Cleanest classroom per week, top 3 per grade level 7–12 (week = Monday; demo-<week> for demo accounts). School Clinic only.
 //   dll/{week}_{pid}      ILAW (lesson plan) check per teacher per week. Head/Master Teachers, own subjects.
+//   records/{id}          Uploaded records: results typed by admins from a paper monitoring sheet (DLL-ILAW, cleanest classroom).
+//   recordPhotos/{id}     The photos of those sheets (one per document). Admins only.
 //   ilaw/{id}             ILAW lesson plans written by teachers (Teacher tools → Lesson planning).
 //   mustChangePassword/{email}  Accounts made with a temporary password. Set by the admin script; removed once a new password is saved.
 //   awardees/{id}         Last year's awardees on the public sign-in page (photos as data URLs). Admins only; demo: true for demo admins.
@@ -284,6 +286,25 @@ service cloud.firestore {
         && str(request.resource.data.remarks, 300);
       allow delete: if mySubject(resource.data.subject) && demoOk(resource.data);
     }
+    // Uploaded records (admins only): the results typed from a paper monitoring sheet, and its photos.
+    function recordOk(d) {
+      return d.keys().hasOnly(['kind', 'title', 'term', 'weeks', 'rows', 'period', 'ratedWeeks', 'notes', 'sigs', 'photos', 'by', 'demo', 'updatedAt'])
+        && d.kind in ['ilaw', 'clean', 'watch'] && str(d.title, 120) && str(d.get('notes', ''), 3000)
+        && d.rows is list && d.rows.size() <= 120 && d.sigs is list && d.sigs.size() <= 6
+        && d.get('weeks', []) is list && d.get('weeks', []).size() <= 30;
+    }
+    match /records/{id} {
+      allow read, delete: if isAdmin() && demoOk(resource.data);
+      allow create, update: if isAdmin() && demoOk(request.resource.data) && (resource == null || demoOk(resource.data)) && recordOk(request.resource.data);
+    }
+    match /recordPhotos/{id} {
+      allow read, delete: if isAdmin() && demoOk(resource.data);
+      allow create: if isAdmin() && demoOk(request.resource.data)
+        && request.resource.data.keys().hasOnly(['recordId', 'photo', 'by', 'demo', 'createdAt'])
+        && request.resource.data.recordId is string && request.resource.data.photo is string
+        && request.resource.data.photo.size() <= 1000000 && request.resource.data.photo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+');
+    }
+
     // Awardee showcase on the sign-in page: anyone may read real entries; admins add them. Demo admins'
     // entries carry demo: true and are seen only by signed-in admins (the public page reads demo == false).
     function photoOk(p) { return p is string && p.size() <= 360000 && p.matches('data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+'); }
