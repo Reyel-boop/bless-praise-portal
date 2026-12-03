@@ -132,7 +132,7 @@ service cloud.firestore {
               'Grade 11 General Mathematics', 'Grade 11 General Science', 'Grade 11 Life and Career Skills', 'Grade 11 Pag-aaral ng Kasaysayan at Lipunang Pilipino',
               'Grade 12 PE4', 'Grade 12 Introduction to Philosophy', 'Grade 12 3Is', 'Grade 12 Entrepreneurship',
               'Grade 12 Work Immersion', 'Grade 12 Auto-NCI', 'Grade 12 CSS', 'Grade 12 Animation',
-              'Grade 12 FBS NCII', 'Grade 12 OM/CW', 'Grade 12 PPG/AP'];
+              'Grade 12 FBS NCII', 'Grade 12 OM/CW', 'Grade 12 PPG/AP', 'Grade 12 Filipino'];
     }
     function monitorPath() { return /databases/$(database)/documents/monitors/$(request.auth.token.email); }
     function isMonitor() { return verified() && exists(monitorPath()); }

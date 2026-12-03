@@ -245,7 +245,7 @@ export const SUBJECT_GROUPS = [
   { name: "Junior High School", items: ["English", "Math", "Science", "Filipino", "Araling Panlipunan", "TLE", "Values Education", "MAPEH"] },
   { name: "Grade 11 Electives", items: graded(11, ["Social Science", "CSS", "Animation", "BPP", "FBO", "Driving", "Auto Servicing"]) },
   { name: "Grade 11 Core", items: graded(11, ["Effective Communication/Mabisang Komunikasyon", "General Mathematics", "General Science", "Life and Career Skills", "Pag-aaral ng Kasaysayan at Lipunang Pilipino"]) },
-  { name: "Grade 12", items: graded(12, ["PE4", "Introduction to Philosophy", "3Is", "Entrepreneurship", "Work Immersion", "Auto-NCI", "CSS", "Animation", "FBS NCII", "OM/CW", "PPG/AP"]) }
+  { name: "Grade 12", items: graded(12, ["PE4", "Introduction to Philosophy", "3Is", "Entrepreneurship", "Work Immersion", "Auto-NCI", "CSS", "Animation", "FBS NCII", "OM/CW", "PPG/AP", "Filipino"]) }
 ];
 export const SUBJECTS = SUBJECT_GROUPS.flatMap((g) => g.items);
 
