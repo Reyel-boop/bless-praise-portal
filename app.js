@@ -15,6 +15,9 @@ import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js";
 import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js";
 import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js";
 
+// Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
+const TEACHER_TOOLS = false;
+
 // ---------- Helpers ----------
 const $ = (s) => document.querySelector(s);
 const main = $("#main");
@@ -194,7 +197,7 @@ async function onUser(u) {
   state.tab = isAdmin ? "main" : perms ? "monitor" : "home";
   // Back from a PayMongo top-up: open ILAW Assist and confirm the payment.
   const back = new URLSearchParams(location.search);
-  if (back.get("aipaid") || back.get("aitopup")) {
+  if (TEACHER_TOOLS && (back.get("aipaid") || back.get("aitopup"))) {
     history.replaceState(null, "", location.pathname);
     state.tab = "ai";
     if (back.get("aipaid")) setTimeout(aiConfirmTopup, 500); else setTimeout(() => toast("Top-up cancelled."), 500);
@@ -296,9 +299,9 @@ function render() {
   else if (state.tab === "reports" && state.perms) renderReports();
   else if (state.tab === "scores" && state.perms && state.perms.admin) renderScores();
   else if (state.tab === "records" && state.perms && state.perms.admin) renderRecords();
-  else if (state.tab === "plans") renderPlans();
+  else if (TEACHER_TOOLS && state.tab === "plans") renderPlans();
   else if (state.tab === "showcase" && state.role === "admin") renderShowcaseAdmin();
-  else if (state.tab === "ai") renderAi();
+  else if (TEACHER_TOOLS && state.tab === "ai") renderAi();
   else if (state.role === "admin") (state.selected ? renderReview() : renderAdmin());
   else (state.tab === "home" || !state.app ? renderPicker() : renderAwardee());
   icons();
@@ -340,8 +343,8 @@ function renderHeader() {
     groups.push(["", state.role === "admin"
       ? [["main", "Applicants", "users"], ["showcase", "Awardee showcase", "images"]]
       : [["home", "Choose awards", "layout-list"], ["main", `My Awards${myAppList().length ? ` (${myAppList().length})` : ""}`, "award"]]]);
-    // Lesson planning and ILAW Assist: admins and all teaching personnel (everyone not set as non-teaching).
-    if (state.role === "admin" || myPType() !== "nonteaching") groups.push(["Teacher tools", [["plans", "Lesson planning", "notebook-pen"], ["ai", `ILAW Assist${state.ai && state.ai.me ? ` (${state.ai.me.credits})` : ""}`, "sparkles"]]]);
+    // Teacher tools (Lesson planning, ILAW Assist) are turned off: set TEACHER_TOOLS to true to bring them back.
+    if (TEACHER_TOOLS && (state.role === "admin" || myPType() !== "nonteaching")) groups.push(["Teacher tools", [["plans", "Lesson planning", "notebook-pen"], ["ai", `ILAW Assist${state.ai && state.ai.me ? ` (${state.ai.me.credits})` : ""}`, "sparkles"]]]);
     if (state.perms) groups.push(["Monitoring", [["monitor", "Monitoring", "clipboard-check"], ["reports", "Reports", "printer"],
       ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"], ["records", "Uploaded records", "upload"]] : [])]]);
     groups.push(["Help", [["guide", "Guidelines", "book-open"]]]);
