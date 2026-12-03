@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203f";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203f";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203f";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203f";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203f";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203f";
-import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203f";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203f";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203g";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203g";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203g";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203g";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203g";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203g";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203g";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203g";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
@@ -3119,13 +3119,16 @@ async function loadScores() {
 function computeScores() {
   const sc = state.score;
   const weeks = Object.values(state.aor).filter((w) => isDay(w.week) && w.week >= mondayOf(sc.from) && w.week <= sc.to);
+  // Everyone is "present unless tagged", which only means something once attendance is being taken:
+  // with no attendance record at all in the period, attendance is not scored (no 100s, no Perfect Attendance).
+  const attTaken = (sc.att || []).length > 0;
   return Object.values(state.personnel).map((p) => {
     const att = (sc.att || []).filter((r) => r.pid === p.id);
     const absDays = att.filter((r) => r.type === "absent" && !NOT_ABSENT.includes(r.kind)).reduce((n, r) => n + (DURATION[r.duration] || DURATION.whole)[1], 0);
     const late = att.filter((r) => r.type === "late");
     const lateMin = late.reduce((n, r) => n + (Number(r.minutes) || 0), 0);
     const uniform = att.filter((r) => r.type === "uniform").length;
-    const attScore = Math.max(0, 100 - 5 * absDays - Math.ceil(lateMin / 15) - 2 * uniform);
+    const attScore = attTaken ? Math.max(0, 100 - 5 * absDays - Math.ceil(lateMin / 15) - 2 * uniform) : null;
     let ilaw = null, ilawWeeks = 0;
     if (p.type === "teaching") {
       const recs = (sc.ilaw || []).filter((r) => r.pid === p.id && r.week >= mondayOf(sc.from) && r.week <= sc.to && r.status in ILAW_PTS);
@@ -3144,14 +3147,15 @@ function computeScores() {
       if (aorWeeks) aor = (aorPts / (3 * aorWeeks)) * 100;
     }
     const parts = [["att", attScore], ["ilaw", ilaw], ["aor", aor]].filter(([, v]) => v !== null);
-    const overall = parts.reduce((n, [k, v]) => n + SCORE_W[k] * v, 0) / parts.reduce((n, [k]) => n + SCORE_W[k], 0);
+    const overall = parts.length ? parts.reduce((n, [k, v]) => n + SCORE_W[k] * v, 0) / parts.reduce((n, [k]) => n + SCORE_W[k], 0) : null;
     return { p, absDays, lates: late.length, lateMin, uniform, attScore, ilaw, ilawWeeks, aor, aorPts, aorWeeks, grade, overall,
-      perfect: !absDays && !late.length && !uniform };
-  }).sort((a, b) => b.overall - a.overall || b.attScore - a.attScore || a.lateMin - b.lateMin || byName(a.p, b.p));
+      perfect: attTaken && !absDays && !late.length && !uniform };
+  }).sort((a, b) => (b.overall ?? -1) - (a.overall ?? -1) || (b.attScore ?? -1) - (a.attScore ?? -1) || a.lateMin - b.lateMin || byName(a.p, b.p));
 }
 
 function scoreAwards(rows) {
-  const teach = rows.filter((r) => r.p.type === "teaching"), non = rows.filter((r) => r.p.type === "nonteaching");
+  const scored = rows.filter((r) => r.overall !== null);
+  const teach = scored.filter((r) => r.p.type === "teaching"), non = scored.filter((r) => r.p.type === "nonteaching");
   const advisers = rows.filter((r) => r.aor !== null).sort((a, b) => b.aor - a.aor || b.aorPts - a.aorPts || b.overall - a.overall);
   return {
     teach: { title: "Best Teaching Personnel Award", icon: "trophy", people: teach.slice(0, 1), why: (r) => `Overall score ${round1(r.overall)}` },
@@ -3190,13 +3194,15 @@ function renderScores() {
       ${presets.map(([id, t]) => `<button data-act="score-preset" data-p="${id}" class="${btnLight}">${t}</button>`).join("")}
       <span class="text-sm text-slate-500 ml-1">${sc.loading ? "Loading records…" : periodText(sc.from, sc.to)}</span>
     </div>
+    ${ready && rows.length && rows.every((r) => r.overall === null) ? `<div class="mb-4 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-[10px] px-4 py-3"><i data-lucide="info" class="w-4 h-4 inline -mt-0.5"></i>
+      No attendance, ILAW or AOR records in this period yet, so there are no scores or award winners. Scores appear once records are saved in Monitoring.</div>` : ""}
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">${["teach", "non", "perfect", "adviser"].map(awardCard).join("")}</div>
     ${panel(panelHead("Scoreboard", `<div class="flex gap-1">${[["", "All"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]].map(([v, t]) => `<button data-act="score-filter" data-v="${v}" class="px-3 py-1 rounded-lg text-sm font-semibold border ${sc.ptype === v ? "bg-depedGold-500 text-white border-depedGold-500" : "border-black/10 text-brand-600 hover:bg-brand-100"}">${t}</button>`).join("")}</div>`)
       + (shown.length ? table(["#", "Personnel", "Attendance", "ILAW", "AOR (adviser)", "Overall"], shown.map((r, i) => `<tr>
           <td class="px-4 py-3 tabular text-xs font-bold text-slate-500">${i + 1}</td>
           <td class="px-4 py-3"><div class="font-semibold text-slate-900 flex items-center gap-1.5">${esc(r.p.name)}${r.perfect ? `<span title="Perfect attendance" class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-[#006300] border border-emerald-200">Perfect</span>` : ""}</div>
             <div class="text-xs text-slate-500">${esc(r.p.position || PTYPE[r.p.type] || "")}${r.p.subject ? ` · ${esc(r.p.subject)}` : ""}</div></td>
-          <td class="px-4 py-3">${num(r.attScore)}<div class="text-[11px] text-slate-500 whitespace-nowrap">${[r.absDays ? `${r.absDays} day${r.absDays === 1 ? "" : "s"} absent` : "", r.lates ? `${fmtMins(r.lateMin)} late` : "", r.uniform ? `${r.uniform} no uniform` : ""].filter(Boolean).join(" · ") || "Clean record"}</div></td>
+          <td class="px-4 py-3">${num(r.attScore)}<div class="text-[11px] text-slate-500 whitespace-nowrap">${[r.absDays ? `${r.absDays} day${r.absDays === 1 ? "" : "s"} absent` : "", r.lates ? `${fmtMins(r.lateMin)} late` : "", r.uniform ? `${r.uniform} no uniform` : ""].filter(Boolean).join(" · ") || (r.attScore === null ? "No records yet" : "Clean record")}</div></td>
           <td class="px-4 py-3">${num(r.ilaw)}${r.p.type === "teaching" ? `<div class="text-[11px] text-slate-500">${r.ilawWeeks} week${r.ilawWeeks === 1 ? "" : "s"}</div>` : ""}</td>
           <td class="px-4 py-3">${num(r.aor)}${r.p.advisory ? `<div class="text-[11px] text-slate-500 whitespace-nowrap">${esc(r.p.advisory)} · ${r.aorPts} pts</div>` : ""}</td>
           <td class="px-4 py-3 text-base">${num(r.overall, "text-depedGold-500")}</td>
@@ -3206,6 +3212,7 @@ function renderScores() {
       Attendance: 100 − 5 per day absent − 1 per 15 minutes late − 2 per day without proper uniform (official business is not counted as absent).
       ILAW: each weekly check, on time 100, late 50, not submitted 0, averaged. AOR: points of the adviser's class in its grade level (1st 3, 2nd 2, 3rd 1) out of the most possible.
       Overall: Attendance 40%, ILAW 40%, AOR 20%, using only the scores a person has (non-teaching personnel: attendance). Set each adviser's class in Monitoring → Personnel.
+      Attendance is scored only when at least one attendance record (absence, late or no uniform) is saved in the period; until then it shows —.
     </div>`;
 }
 
