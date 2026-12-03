@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203i";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203i";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203i";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203i";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203i";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203i";
-import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203i";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203i";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203j";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203j";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203j";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203j";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203j";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203j";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203j";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203j";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
@@ -3126,6 +3126,52 @@ async function loadScores() {
   }
 }
 
+// ----- Scores from the uploaded sheets (Uploaded records) -----
+// A name on a paper sheet ("N.R. Baligwat", "RUBY C. MONTAJES", "Michelle G. De Gorio c/o NLD") is the same person
+// as a personnel entry when the surname and the first letter of the first name match.
+function sheetNameKey(name) {
+  let t = String(name || "").replace(/\bc\/o\b.*$/i, "").replace(/\(.*?\)/g, "");
+  if (t.includes(",")) { const [a, ...b] = t.split(","); t = `${b.join(" ")} ${a}`; }
+  const w = t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[\s.]+/).map((x) => x.replace(/[^a-z-]/g, ""))
+    .filter((x) => x && !/^(jr|sr|ii|iii|iv|v)$/.test(x));
+  if (w.length < 2) return "";
+  // A surname written as two words ("Dela Fuente", "De Gorio") ends with the last word either way.
+  return `${w[0][0]}|${w[w.length - 1]}`;
+}
+const CELL_PTS = { ontime: 100, late: 50, nodate: 50, none: 0 };
+function uploadedIlaw(p, from, to) {
+  const k = sheetNameKey(p.name);
+  if (!k) return { score: null, weeks: 0 };
+  let pts = 0, n = 0;
+  for (const r of Object.values(state.records || {})) {
+    if (r.kind !== "ilaw") continue;
+    for (const row of r.rows || []) {
+      if (sheetNameKey(row.name) !== k) continue;
+      (r.weeks || []).forEach((w, i) => {
+        if (!isDay(w) || w < mondayOf(from) || w > to) return;
+        pts += CELL_PTS[readCell((row.cells || [])[i], w).kind] ?? 0; n++;
+      });
+    }
+  }
+  return { score: n ? pts / n : null, weeks: n };
+}
+// Cleanest classroom: the adviser's class rank in its grade level on each uploaded sheet (1st 3 pts, 2nd 2, 3rd 1), out of 3.
+function uploadedAor(p) {
+  const room = roomKey(p.advisory), k = sheetNameKey(p.name);
+  let pts = 0, sheets = 0;
+  for (const r of Object.values(state.records || {})) {
+    if (r.kind !== "clean") continue;
+    const res = rankClean(r);
+    for (const g of res.grades) {
+      const hit = g.list.find((x) => (room && room.endsWith(roomKey(x.section)) && room.includes(g.grade)) || (x.adviser && sheetNameKey(x.adviser) === k));
+      if (!hit) continue;
+      sheets++;
+      pts += hit.rank === 1 ? 3 : hit.rank === 2 ? 2 : hit.rank === 3 ? 1 : 0;
+    }
+  }
+  return { score: sheets ? (pts / (3 * sheets)) * 100 : null, pts, sheets };
+}
+
 function computeScores() {
   const sc = state.score;
   const weeks = Object.values(state.aor).filter((w) => isDay(w.week) && w.week >= mondayOf(sc.from) && w.week <= sc.to);
@@ -3140,13 +3186,15 @@ function computeScores() {
     const uniform = att.filter((r) => r.type === "uniform").length;
     const attScore = attTaken ? Math.max(0, 100 - 5 * absDays - Math.ceil(lateMin / 15) - 2 * uniform) : null;
     let ilaw = null, ilawWeeks = 0;
-    if (p.type === "teaching") {
+    if (p.type === "teaching" && !TYPED_MONITORING) ({ score: ilaw, weeks: ilawWeeks } = uploadedIlaw(p, sc.from, sc.to));
+    else if (p.type === "teaching") {
       const recs = (sc.ilaw || []).filter((r) => r.pid === p.id && r.week >= mondayOf(sc.from) && r.week <= sc.to && r.status in ILAW_PTS);
       ilawWeeks = recs.length;
       if (recs.length) ilaw = recs.reduce((n, r) => n + ILAW_PTS[r.status], 0) / recs.length;
     }
     let aor = null, aorPts = 0, aorWeeks = 0, grade = "";
-    if (p.type === "teaching" && p.advisory) {
+    if (p.type === "teaching" && !TYPED_MONITORING) ({ score: aor, pts: aorPts, sheets: aorWeeks } = uploadedAor(p));
+    else if (p.type === "teaching" && p.advisory) {
       grade = (String(p.advisory).match(/grade\s*(\d{1,2})/i) || [])[1] || "";
       for (const w of weeks) {
         const res = aorGrades(w)[grade];
@@ -3176,6 +3224,7 @@ function scoreAwards(rows) {
 }
 
 function renderScores() {
+  if (!TYPED_MONITORING) watchRecords();
   const sc = state.score;
   const ready = sc.key === `${sc.from}|${sc.to}`;
   if (!ready && !sc.loading) setTimeout(loadScores, 0);
@@ -3205,7 +3254,7 @@ function renderScores() {
       <span class="text-sm text-slate-500 ml-1">${sc.loading ? "Loading records…" : periodText(sc.from, sc.to)}</span>
     </div>
     ${ready && rows.length && rows.every((r) => r.overall === null) ? `<div class="mb-4 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-[10px] px-4 py-3"><i data-lucide="info" class="w-4 h-4 inline -mt-0.5"></i>
-      No attendance, ILAW or AOR records in this period yet, so there are no scores or award winners. Scores appear once records are saved in Monitoring.</div>` : ""}
+      No attendance, ILAW or AOR records in this period yet, so there are no scores or award winners. Scores appear once monitoring sheets are uploaded under Uploaded records.</div>` : ""}
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">${["teach", "non", "perfect", "adviser"].map(awardCard).join("")}</div>
     ${panel(panelHead("Scoreboard", `<div class="flex gap-1">${[["", "All"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]].map(([v, t]) => `<button data-act="score-filter" data-v="${v}" class="px-3 py-1 rounded-lg text-sm font-semibold border ${sc.ptype === v ? "bg-depedGold-500 text-white border-depedGold-500" : "border-black/10 text-brand-600 hover:bg-brand-100"}">${t}</button>`).join("")}</div>`)
       + (shown.length ? table(["#", "Personnel", "Attendance", "ILAW", "AOR (adviser)", "Overall"], shown.map((r, i) => `<tr>
@@ -3223,6 +3272,7 @@ function renderScores() {
       ILAW: each weekly check, on time 100, late 50, not submitted 0, averaged. AOR: points of the adviser's class in its grade level (1st 3, 2nd 2, 3rd 1) out of the most possible.
       Overall: Attendance 40%, ILAW 40%, AOR 20%, using only the scores a person has (non-teaching personnel: attendance). Set each adviser's class in Monitoring → Personnel.
       Attendance is scored only when at least one attendance record (absence, late or no uniform) is saved in the period; until then it shows —.
+      ${TYPED_MONITORING ? "" : "ILAW and AOR come from the sheets in Uploaded records: ILAW weeks in the period (on time 100, late or signed without a date 50, none 0); AOR from every cleanest classroom sheet, by the adviser's class (set in Personnel) or the adviser's name on the sheet. Names on the sheets are matched by surname and first initial."}
     </div>`;
 }
 
