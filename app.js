@@ -7,17 +7,20 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203h";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203h";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203h";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203h";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203h";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203h";
-import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203h";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203h";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203i";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203i";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203i";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203i";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203i";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203i";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203i";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203i";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
+// Monitoring by uploading the paper sheets only (Dec 2026): the typed-in pages (Attendance, AOR, weekly ILAW check,
+// Head / Master Teachers, Reports) are hidden. Their saved data is kept; set TYPED_MONITORING to true to bring them back.
+const TYPED_MONITORING = false;
 
 // ---------- Helpers ----------
 const $ = (s) => document.querySelector(s);
@@ -297,7 +300,7 @@ function render() {
   else if (!state.role || !state.loaded) main.innerHTML = `<div class="py-24 text-center text-slate-400 text-sm">Loading your account…</div>`;
   else if (state.tab === "guide") renderGuide();
   else if (state.tab === "monitor" && state.perms) renderMonitor();
-  else if (state.tab === "reports" && state.perms) renderReports();
+  else if (state.tab === "reports" && state.perms && TYPED_MONITORING) renderReports();
   else if (state.tab === "scores" && state.perms && state.perms.admin) renderScores();
   else if (state.tab === "records" && state.perms && state.perms.admin) renderRecords();
   else if (TEACHER_TOOLS && state.tab === "plans") renderPlans();
@@ -346,8 +349,11 @@ function renderHeader() {
       : [["home", "Choose awards", "layout-list"], ["main", `My Awards${myAppList().length ? ` (${myAppList().length})` : ""}`, "award"]]]);
     // Teacher tools (Lesson planning, ILAW Assist) are turned off: set TEACHER_TOOLS to true to bring them back.
     if (TEACHER_TOOLS && (state.role === "admin" || myPType() !== "nonteaching")) groups.push(["Teacher tools", [["plans", "Lesson planning", "notebook-pen"], ["ai", `ILAW Assist${state.ai && state.ai.me ? ` (${state.ai.me.credits})` : ""}`, "sparkles"]]]);
-    if (state.perms) groups.push(["Monitoring", [["monitor", "Monitoring", "clipboard-check"], ["reports", "Reports", "printer"],
-      ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"], ["records", "Uploaded records", "upload"]] : [])]]);
+    if (state.perms) groups.push(["Monitoring", [
+      ...(state.perms.admin ? [["records", "Uploaded records", "upload"]] : []),
+      ["monitor", TYPED_MONITORING ? "Monitoring" : "Personnel & access", TYPED_MONITORING ? "clipboard-check" : "users"],
+      ...(TYPED_MONITORING ? [["reports", "Reports", "printer"]] : []),
+      ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"]] : [])]]);
     groups.push(["Help", [["guide", "Guidelines", "book-open"]]]);
   }
   let i = 0;
@@ -1739,10 +1745,10 @@ const pageHead = (title, icon, sub) => `<div class="flex flex-wrap items-start j
 function monViews() {
   const p = state.perms || {};
   return [
-    ["attendance", "Attendance", "calendar-x", p.hr],
-    ["aor", "AOR · Cleanest classroom", "sparkles", p.clinic],
-    ["dll", "ILAW · Lesson plan", "book-open-check", p.dll],
-    ["heads", "Head / Master Teachers", "user-check", p.admin],
+    ["attendance", "Attendance", "calendar-x", TYPED_MONITORING && p.hr],
+    ["aor", "AOR · Cleanest classroom", "sparkles", TYPED_MONITORING && p.clinic],
+    ["dll", "ILAW · Lesson plan", "book-open-check", TYPED_MONITORING && p.dll],
+    ["heads", "Head / Master Teachers", "user-check", TYPED_MONITORING && p.admin],
     ["personnel", "Personnel", "users", p.hr || p.dll],
     ["access", `Staff access${Object.keys(state.requests).length ? ` (${Object.keys(state.requests).length} new)` : ""}`, "shield-check", p.admin]
   ].filter((v) => v[3]);
@@ -1750,9 +1756,13 @@ function monViews() {
 
 function renderMonitor() {
   const views = monViews();
+  if (!views.length) {
+    main.innerHTML = `${pageHead("Monitoring", "clipboard-check", "Monitoring sheets")}${panel(empty("Monitoring is now done by the admins by uploading photos of the paper sheets. There is nothing to fill in here."))}`;
+    return;
+  }
   if (!views.some((v) => v[0] === state.mon.view)) state.mon.view = views[0][0];
   const body = { attendance: monAttendance, aor: monAor, dll: monDll, heads: monHeads, personnel: monPersonnel, access: monAccess }[state.mon.view]();
-  main.innerHTML = `${pageHead("Monitoring", "clipboard-check", "Attendance, AOR (Area of Responsibility) and ILAW lesson plans")}
+  main.innerHTML = `${pageHead("Monitoring", "clipboard-check", TYPED_MONITORING ? "Attendance, AOR (Area of Responsibility) and ILAW lesson plans" : "Personnel list and staff access. Monitoring sheets are uploaded under Uploaded records.")}
     <div class="flex flex-wrap gap-2 mb-5">
       ${views.map(([id, text, icon]) => `<button data-act="mon-view" data-view="${id}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors ${state.mon.view === id ? "bg-brand-50 text-brand-950 border-black/20 shadow-sm" : "text-brand-600 border-transparent hover:bg-brand-100 hover:text-brand-950"}">
         <i data-lucide="${icon}" class="w-4 h-4"></i>${text}</button>`).join("")}
