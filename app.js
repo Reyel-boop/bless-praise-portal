@@ -2515,7 +2515,7 @@ function monPersonnel() {
     <div class="flex flex-wrap items-center gap-2 mb-4">
       <input id="mon-q" data-act="mon-q" value="${esc(f.q)}" placeholder="Search name, position, subject or office" class="${inputCls} flex-1 min-w-[180px]">
       ${p.hr ? selectBox("mon-ptype", "mon-ptype", [["", "All personnel"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]], f.ptype) : ""}
-      ${p.hr ? `<label class="${btnLight} cursor-pointer"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Import from Excel<input type="file" accept=".xlsx,.xls,.csv" data-act="people-file" class="sr-only"></label>` : ""}
+      ${p.hr ? `<button type="button" data-act="people-import" class="${btnLight}"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Import from Excel</button>` : ""}
     </div>
     <p class="text-xs text-slate-500 mb-3"><i data-lucide="info" class="w-3.5 h-3.5 inline -mt-0.5"></i>
       People appear here when they <strong class="text-slate-700">create an account</strong> and choose their position${p.hr ? `, or when you <strong class="text-slate-700">import them from an Excel list</strong>` : ""}.${p.hr ? "" : ` Showing teachers in your subject areas: <strong class="text-slate-700">${esc(p.subjects.join(", "))}</strong>.`}</p>
@@ -2539,6 +2539,7 @@ async function importPeopleFile(input) {
   const file = input.files && input.files[0];
   input.value = "";
   if (!file) return;
+  toast("Reading the file…");
   let rows;
   try { rows = await readSheetFile(file); } catch (e) { return toast("That file could not be read. Save it as .xlsx or .csv and try again.", "error"); }
   const r = readPeople(rows, Object.values(state.personnel));
@@ -2589,7 +2590,9 @@ async function saveImportedPeople(btn) {
     }
     state.peopleImport = null;
     closeModal();
-    toast(`${picked.length} personnel added.`);
+    Object.assign(state.mon, { view: "personnel", q: "", ptype: "" });
+    render();
+    toast(`${picked.length} personnel added to the Personnel list.`);
   } catch (e) { btn.disabled = false; toast(errorText(e), "error"); }
 }
 
@@ -4354,6 +4357,14 @@ document.addEventListener("click", async (e) => {
     case "person-edit": openPerson(el.dataset.id); break;
     case "person-save": savePerson(el.dataset.id); break;
     case "imp-save": saveImportedPeople(el); break;
+    case "people-import": {
+      // The file box lives outside the page: the page redraws on live updates, which would lose the chosen file.
+      const inp = document.createElement("input");
+      inp.type = "file"; inp.accept = ".xlsx,.xls,.csv";
+      inp.addEventListener("change", () => importPeopleFile(inp));
+      inp.click();
+      break;
+    }
     case "imp-all": { const cs = [...document.querySelectorAll(".imp-pick")]; const on = !cs.every((c) => c.checked); cs.forEach((c) => { c.checked = on; }); break; }
     case "access-new": openAccess(); break;
     case "access-edit": openAccess(el.dataset.id); break;
@@ -4377,7 +4388,6 @@ document.addEventListener("change", (e) => {
   switch (el.dataset.act) {
     case "verify": setVerified({ [el.dataset.key]: el.checked }); break;
     case "aw-file": awFile(el); break;
-    case "people-file": importPeopleFile(el); break;
     case "decision": (state.drafts[state.selected] ||= {}).status = el.value; render(); break;
     case "filter": state.filter[el.dataset.f] = el.value; render(); break;
     case "assign": assignChecker(el.dataset.uid, el.value); break;
