@@ -88,6 +88,12 @@ or **Office** (non-teaching). Teaching vs non-teaching follows from the position
 Older accounts are asked to choose their position once; anyone can change it by clicking their name in the header. HR can correct entries
 under **Monitoring → Personnel**. Positions and offices are listed in `data.js`.
 
+**Import from Excel (admins / HR):** Monitoring → Personnel → *Import from Excel* reads an .xlsx/.csv with a header row:
+`LASTNAME`, `FIRST NAME`, `MIDDLE NAME` (or one `NAME`), an email column (the @deped.gov.ph one is preferred), and optionally
+`TYPE` (Teaching / Non-teaching), `POSITION` and `SUBJECT` (or `OFFICE`). Phone numbers are never saved. Repeated answers are combined,
+people already on the list are skipped, and you tick who to add. Imported entries (ID `imp_…`) are marked "imported"; once that person
+creates an account (same email or name), the imported entry is hidden and the account's entry is used.
+
 Subject areas and kinds of absence are listed in `data.js`. If you change the subject areas, also change `subjects()` in `firestore.rules` and publish the rules.
 
 ## Uploaded records (admins)

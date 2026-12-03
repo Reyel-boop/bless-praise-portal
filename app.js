@@ -13,6 +13,7 @@ import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.
 import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js";
 import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js";
 import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js";
+import { readPeople, readSheetFile, dropJoined } from "./people-import.js";
 import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
@@ -1687,7 +1688,7 @@ function watch(key, ref, set) {
 function startMonitoring() {
   const p = state.perms;
   if (!p) return;
-  if (p.hr || p.dll) watch("personnel", query(collection(db, "personnel"), ...demoOnly()), (d) => { state.personnel = d; });
+  if (p.hr || p.dll) watch("personnel", query(collection(db, "personnel"), ...demoOnly()), (d) => { state.personnel = dropJoined(d); });
   if (p.clinic || p.hr) watchSections();
   if (p.clinic) watch("aor", query(collection(db, "aor"), ...demoOnly()), (d) => {
     state.aor = Object.fromEntries(Object.values(d).filter((x) => isDay(x.week) && !!x.demo === isDemoUser()).map((x) => [x.week, x]));
@@ -2514,22 +2515,82 @@ function monPersonnel() {
     <div class="flex flex-wrap items-center gap-2 mb-4">
       <input id="mon-q" data-act="mon-q" value="${esc(f.q)}" placeholder="Search name, position, subject or office" class="${inputCls} flex-1 min-w-[180px]">
       ${p.hr ? selectBox("mon-ptype", "mon-ptype", [["", "All personnel"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]], f.ptype) : ""}
+      ${p.hr ? `<label class="${btnLight} cursor-pointer"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Import from Excel<input type="file" accept=".xlsx,.xls,.csv" data-act="people-file" class="sr-only"></label>` : ""}
     </div>
     <p class="text-xs text-slate-500 mb-3"><i data-lucide="info" class="w-3.5 h-3.5 inline -mt-0.5"></i>
-      People appear here when they <strong class="text-slate-700">create an account</strong> and choose their position.${p.hr ? "" : ` Showing teachers in your subject areas: <strong class="text-slate-700">${esc(p.subjects.join(", "))}</strong>.`}</p>
+      People appear here when they <strong class="text-slate-700">create an account</strong> and choose their position${p.hr ? `, or when you <strong class="text-slate-700">import them from an Excel list</strong>` : ""}.${p.hr ? "" : ` Showing teachers in your subject areas: <strong class="text-slate-700">${esc(p.subjects.join(", "))}</strong>.`}</p>
     ${p.hr ? `<div class="grid grid-cols-2 gap-3 mb-5 max-w-md">
         ${statTile("Teaching", n("teaching"), "bg-blue-50 text-blue-900 border-blue-200")}
         ${statTile("Non-teaching", n("nonteaching"), "bg-emerald-50 text-emerald-900 border-emerald-300")}
       </div>` : ""}
     ${panel(panelHead("Personnel list", `<span class="text-[11px] text-slate-500">Used by Attendance and the ILAW lesson plan check</span>`) + (list.length
       ? table(["Name", "Type", "Position", "Subject area / Office", ""], list.map((x) => `<tr>
-          <td class="px-4 py-3"><div class="font-semibold text-slate-900">${esc(x.name)}</div>${x.email ? `<div class="text-xs text-slate-500">${esc(x.email)}</div>` : ""}</td>
+          <td class="px-4 py-3"><div class="font-semibold text-slate-900">${esc(x.name)}${String(x.id).startsWith("imp_") ? ` <span class="ml-1 text-[10px] font-semibold text-slate-400" title="Added from an Excel list; no account yet">imported</span>` : ""}</div>${x.email ? `<div class="text-xs text-slate-500">${esc(x.email)}</div>` : ""}</td>
           <td class="px-4 py-3 text-xs">${chip(PTYPE[x.type] || "—", x.type === "teaching" ? "bg-blue-50 text-blue-800 border-blue-200" : "bg-emerald-50 text-emerald-800 border-emerald-200")}</td>
           <td class="px-4 py-3 text-xs text-slate-700">${esc(x.position) || "—"}${x.advisory ? `<div class="text-[11px] text-depedGold-500 mt-0.5">Adviser · ${esc(x.advisory)}</div>` : ""}</td>
           <td class="px-4 py-3 text-xs text-slate-600">${esc(x.subject || x.office) || "—"}</td>
           <td class="px-4 py-3 text-right whitespace-nowrap">${canEditPerson() ? iconBtn("person-edit", x.id, "pencil", "Edit") + delBtn("personnel", x.id) : ""}</td>
         </tr>`))
       : empty(all.length ? "No one matches." : "No one yet. Personnel appear here once they create an account.")))}`;
+}
+
+// ----- Import personnel from an Excel list (people-import.js reads the file) -----
+async function importPeopleFile(input) {
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  let rows;
+  try { rows = await readSheetFile(file); } catch (e) { return toast("That file could not be read. Save it as .xlsx or .csv and try again.", "error"); }
+  const r = readPeople(rows, Object.values(state.personnel));
+  if (r.error) return toast(r.error, "warn");
+  if (!r.people.length) return toast(r.already.length ? `Everyone in that file is already on the list (${r.already.length}).` : "No names were found in that file.", "warn");
+  state.peopleImport = r.people;
+  const typed = r.people.some((x) => x.type);
+  openModal(`${modalHead("Import personnel", `${esc(file.name)} · ${r.people.length} to add`)}
+    <div class="px-6 pb-4 space-y-3">
+      <div class="flex flex-wrap items-center gap-3 text-sm">
+        <span class="text-slate-600">${typed ? "Anyone with no TYPE in the file is added as" : "Add them as"}</span>
+        ${selectBox("imp-type", "", [["teaching", "Teaching personnel"], ["nonteaching", "Non-teaching personnel"]], "teaching")}
+        <button type="button" data-act="imp-all" class="text-xs font-semibold text-brand-700 hover:underline">Tick all / none</button>
+      </div>
+      <p class="text-[11px] text-slate-500">Only the name and email are saved (no phone numbers). ${r.merged ? `${r.merged} repeated answer${r.merged === 1 ? " was" : "s were"} combined. ` : ""}${r.already.length ? `Already on the list, skipped: ${esc(r.already.join(", "))}.` : ""}
+        You can set each person's position and subject area afterwards with the pencil button.</p>
+      <div class="max-h-[50vh] overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+        ${r.people.map((x, i) => `<label class="flex items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50">
+          <input type="checkbox" class="imp-pick rounded border-slate-300" data-i="${i}" checked>
+          <span class="flex-1 min-w-0"><span class="block font-semibold text-slate-900">${esc(x.name)}</span>
+            ${x.position || x.dept || x.type ? `<span class="block text-[11px] text-slate-500">${esc([x.type ? PTYPE[x.type] : "", x.position, x.dept].filter(Boolean).join(" · "))}</span>` : ""}</span>
+          <span class="text-xs text-slate-500 truncate max-w-[40%]">${esc(x.email) || "no email"}</span></label>`).join("")}
+      </div>
+    </div>
+    ${modalFoot("imp-save", "Add to the list")}`);
+}
+
+async function saveImportedPeople(btn) {
+  const list = state.peopleImport || [];
+  const picked = [...document.querySelectorAll(".imp-pick")].filter((c) => c.checked).map((c) => list[Number(c.dataset.i)]).filter(Boolean);
+  if (!picked.length) return toast("Tick at least one person.", "warn");
+  const fallback = val("imp-type") === "nonteaching" ? "nonteaching" : "teaching";
+  btn.disabled = true;
+  try {
+    for (let i = 0; i < picked.length; i += 400) {
+      const b = writeBatch(db);
+      picked.slice(i, i + 400).forEach((x) => {
+        const id = `imp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+        const type = x.type || fallback;
+        b.set(doc(db, "personnel", id), {
+          name: x.name.slice(0, 120), type, position: x.position || "",
+          subject: type === "teaching" && SUBJECTS.includes(x.dept) ? x.dept : "",
+          office: type === "nonteaching" ? x.dept : "", email: x.email.slice(0, 200),
+          by: state.user.email, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...demoMark()
+        });
+      });
+      await b.commit();
+    }
+    state.peopleImport = null;
+    closeModal();
+    toast(`${picked.length} personnel added.`);
+  } catch (e) { btn.disabled = false; toast(errorText(e), "error"); }
 }
 
 function openPerson(id) {
@@ -4292,6 +4353,8 @@ document.addEventListener("click", async (e) => {
     case "dll-save": saveDll(); break;
     case "person-edit": openPerson(el.dataset.id); break;
     case "person-save": savePerson(el.dataset.id); break;
+    case "imp-save": saveImportedPeople(el); break;
+    case "imp-all": { const cs = [...document.querySelectorAll(".imp-pick")]; const on = !cs.every((c) => c.checked); cs.forEach((c) => { c.checked = on; }); break; }
     case "access-new": openAccess(); break;
     case "access-edit": openAccess(el.dataset.id); break;
     case "access-save": saveAccess(el.dataset.id); break;
@@ -4314,6 +4377,7 @@ document.addEventListener("change", (e) => {
   switch (el.dataset.act) {
     case "verify": setVerified({ [el.dataset.key]: el.checked }); break;
     case "aw-file": awFile(el); break;
+    case "people-file": importPeopleFile(el); break;
     case "decision": (state.drafts[state.selected] ||= {}).status = el.value; render(); break;
     case "filter": state.filter[el.dataset.f] = el.value; render(); break;
     case "assign": assignChecker(el.dataset.uid, el.value); break;
