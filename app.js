@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203k";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203k";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203k";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203k";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203k";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203k";
-import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203k";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203k";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203l";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203l";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203l";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203l";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203l";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203l";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203l";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203l";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
@@ -303,6 +303,8 @@ function render() {
   else if (state.tab === "reports" && state.perms && TYPED_MONITORING) renderReports();
   else if (state.tab === "scores" && state.perms && state.perms.admin) renderScores();
   else if (state.tab === "records" && state.perms && state.perms.admin) renderRecords();
+  else if (state.tab === "upreports" && state.perms && state.perms.admin) renderUpReports();
+  else if (state.tab === "certs" && state.perms && state.perms.admin) renderScores();
   else if (TEACHER_TOOLS && state.tab === "plans") renderPlans();
   else if (state.tab === "showcase" && state.role === "admin") renderShowcaseAdmin();
   else if (TEACHER_TOOLS && state.tab === "ai") renderAi();
@@ -353,7 +355,8 @@ function renderHeader() {
       ...(state.perms.admin ? [["records", "Uploaded records", "upload"]] : []),
       ["monitor", TYPED_MONITORING ? "Monitoring" : "Personnel & access", TYPED_MONITORING ? "clipboard-check" : "users"],
       ...(TYPED_MONITORING ? [["reports", "Reports", "printer"]] : []),
-      ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"]] : [])]]);
+      ...(state.perms.admin ? [["scores", "Scoreboard & awards", "medal"]] : []),
+      ...(state.perms.admin && !TYPED_MONITORING ? [["upreports", "Reports", "printer"], ["certs", "Certificates", "file-badge"]] : [])]]);
     groups.push(["Help", [["guide", "Guidelines", "book-open"]]]);
   }
   let i = 0;
@@ -3231,6 +3234,7 @@ function scoreAwards(rows) {
 
 function renderScores() {
   if (!TYPED_MONITORING) watchRecords();
+  const certPage = state.tab === "certs";
   const sc = state.score;
   const ready = sc.key === `${sc.from}|${sc.to}`;
   if (!ready && !sc.loading) setTimeout(loadScores, 0);
@@ -3252,7 +3256,9 @@ function renderScores() {
       <button data-act="cert" data-k="${k}" ${first ? "" : "disabled"} class="mt-auto ${btnDark} ${first ? "" : "opacity-40 cursor-not-allowed"}"><i data-lucide="file-badge" class="w-4 h-4"></i>${k === "perfect" && a.people.length > 1 ? `Certificates (${a.people.length})` : "Certificate"}</button>
     </div>`;
   };
-  main.innerHTML = `${pageHead("Scoreboard & awards", "medal", "Scores from attendance, ILAW lesson plans and the AOR cleanest classroom. Generate certificates for the winners.")}
+  main.innerHTML = `${certPage
+      ? pageHead("Certificates", "file-badge", "Choose the period; the winners come from the scores. Click Certificate to make and print it.")
+      : pageHead("Scoreboard & awards", "medal", "Scores from attendance, ILAW lesson plans and the AOR cleanest classroom. Generate certificates for the winners.")}
     <div class="flex flex-wrap items-end gap-2 mb-5">
       <div>${lbl("score-from", "From")}<input id="score-from" type="date" data-act="score-date" data-i="0" value="${sc.from}" class="${inputCls}"></div>
       <div>${lbl("score-to", "To")}<input id="score-to" type="date" data-act="score-date" data-i="1" value="${sc.to}" class="${inputCls}"></div>
@@ -3262,7 +3268,7 @@ function renderScores() {
     ${ready && rows.length && rows.every((r) => r.overall === null) ? `<div class="mb-4 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-[10px] px-4 py-3"><i data-lucide="info" class="w-4 h-4 inline -mt-0.5"></i>
       No attendance, ILAW or AOR records in this period yet, so there are no scores or award winners. Scores appear once monitoring sheets are uploaded under Uploaded records.</div>` : ""}
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">${["teach", "non", "perfect", "adviser"].map(awardCard).join("")}</div>
-    ${panel(panelHead("Scoreboard", `<div class="flex gap-1">${[["", "All"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]].map(([v, t]) => `<button data-act="score-filter" data-v="${v}" class="px-3 py-1 rounded-lg text-sm font-semibold border ${sc.ptype === v ? "bg-depedGold-500 text-white border-depedGold-500" : "border-black/10 text-brand-600 hover:bg-brand-100"}">${t}</button>`).join("")}</div>`)
+    ${certPage ? `<p class="text-sm text-slate-600 mb-2">Winners are chosen from the scores. <button data-act="tab" data-tab="scores" class="font-semibold text-brand-700 hover:underline">See everyone's scores in Scoreboard &amp; awards</button>.</p>` : panel(panelHead("Scoreboard", `<div class="flex gap-1">${[["", "All"], ["teaching", "Teaching"], ["nonteaching", "Non-teaching"]].map(([v, t]) => `<button data-act="score-filter" data-v="${v}" class="px-3 py-1 rounded-lg text-sm font-semibold border ${sc.ptype === v ? "bg-depedGold-500 text-white border-depedGold-500" : "border-black/10 text-brand-600 hover:bg-brand-100"}">${t}</button>`).join("")}</div>`)
       + (shown.length ? table(["#", "Personnel", "Attendance", "ILAW", "AOR (adviser)", "Overall"], shown.map((r, i) => `<tr>
           <td class="px-4 py-3 tabular text-xs font-bold text-slate-500">${i + 1}</td>
           <td class="px-4 py-3"><div class="font-semibold text-slate-900 flex items-center gap-1.5">${esc(r.p.name)}${r.perfect ? `<span title="Perfect attendance" class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-[#006300] border border-emerald-200">Perfect</span>` : ""}</div>
@@ -4150,6 +4156,34 @@ function renderRecords() {
   }
   main.innerHTML = `${pageHead("Uploaded records", "upload", "Upload the photo of a paper monitoring sheet: the AI reads it and the report is made for you")}
     <div class="flex flex-wrap gap-2 mb-5">${tabs}</div>${body}`;
+}
+
+// ----- Reports: every report made from the uploaded sheets, in one place -----
+function renderUpReports() {
+  watchRecords();
+  const ilaw = recList("ilaw").slice().sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const clean = recList("clean");
+  const rows = (list, what) => list.length
+    ? table(["Report", "Period", "Entries", ""], list.map((r) => `<tr>
+        <td class="px-4 py-3"><div class="font-semibold text-slate-900">${esc(r.title)}${r.term ? ` <span class="font-normal text-slate-500">· ${esc(r.term)}</span>` : ""}</div>
+          <div class="text-xs text-slate-500">Saved ${fmtWhen(tsDate(r.updatedAt)) || "just now"} · ${r.photos || 0} photo${r.photos === 1 ? "" : "s"}</div></td>
+        <td class="px-4 py-3 text-xs text-slate-600">${esc(recPeriod(r))}</td>
+        <td class="px-4 py-3 text-sm">${(r.rows || []).length} ${what}</td>
+        <td class="px-4 py-3 text-right whitespace-nowrap"><button data-act="rec-print" data-id="${esc(r.id)}" class="${btnDark}"><i data-lucide="printer" class="w-4 h-4"></i>Open report</button></td></tr>`))
+    : empty("No sheet uploaded yet.");
+  main.innerHTML = `${pageHead("Reports", "printer", "Reports made from the uploaded monitoring sheets. Each opens in a new tab, ready to print or save as PDF.")}
+    <div class="grid sm:grid-cols-2 gap-3 mb-5">
+      <div class="bg-brand-50 rounded-[10px] border border-black/10 shadow-sm p-4 flex flex-col gap-2">
+        <div class="flex items-center gap-2"><i data-lucide="trophy" class="w-5 h-5 text-depedGold-500"></i><h4 class="font-bold text-brand-950">DLL-ILAW: all departments</h4></div>
+        <p class="text-xs text-slate-600">The top three teachers of every department, from all DLL-ILAW sheets.</p>
+        <button data-act="rec-summary" ${ilaw.length ? "" : "disabled"} class="mt-auto ${btnDark} ${ilaw.length ? "" : "opacity-40 cursor-not-allowed"}"><i data-lucide="printer" class="w-4 h-4"></i>Open report</button></div>
+      <div class="bg-brand-50 rounded-[10px] border border-black/10 shadow-sm p-4 flex flex-col gap-2">
+        <div class="flex items-center gap-2"><i data-lucide="file-badge" class="w-5 h-5 text-depedGold-500"></i><h4 class="font-bold text-brand-950">Awards and certificates</h4></div>
+        <p class="text-xs text-slate-600">Best Teaching and Non-Teaching Personnel, Perfect Attendance and Best Adviser, from the scores.</p>
+        <button data-act="tab" data-tab="certs" class="mt-auto ${btnLight}"><i data-lucide="arrow-right" class="w-4 h-4"></i>Go to Certificates</button></div>
+    </div>
+    ${panel(panelHead(`DLL-ILAW submission reports · ${ilaw.length}`) + rows(ilaw, "teachers"))}
+    <div class="mt-5">${panel(panelHead(`Cleanest classroom reports · ${clean.length}`) + rows(clean, "sections"))}</div>`;
 }
 
 // Shared top of both editors: back, save, report, photos, signatories, notes.
