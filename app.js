@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203j";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203j";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203j";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203j";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203j";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203j";
-import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203j";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203j";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203k";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203k";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203k";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203k";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203k";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203k";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203k";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203k";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
@@ -1762,7 +1762,13 @@ function renderMonitor() {
   }
   if (!views.some((v) => v[0] === state.mon.view)) state.mon.view = views[0][0];
   const body = { attendance: monAttendance, aor: monAor, dll: monDll, heads: monHeads, personnel: monPersonnel, access: monAccess }[state.mon.view]();
+  const uploadBar = !TYPED_MONITORING && state.perms && state.perms.admin ? `<div class="mb-5 flex flex-wrap items-center gap-2 bg-brand-50 border border-black/10 rounded-[10px] p-4">
+      <span class="text-sm font-semibold text-brand-950 mr-2"><i data-lucide="upload" class="w-4 h-4 inline -mt-0.5"></i> Upload a monitoring sheet:</span>
+      <button data-act="rec-upload" data-kind="ilaw" class="${btnDark}"><i data-lucide="camera" class="w-4 h-4"></i>DLL-ILAW sheet</button>
+      <button data-act="rec-upload" data-kind="clean" class="${btnDark}"><i data-lucide="camera" class="w-4 h-4"></i>Cleanest classroom sheet</button>
+      <button data-act="tab" data-tab="records" class="${btnLight}">See uploaded sheets</button></div>` : "";
   main.innerHTML = `${pageHead("Monitoring", "clipboard-check", TYPED_MONITORING ? "Attendance, AOR (Area of Responsibility) and ILAW lesson plans" : "Personnel list and staff access. Monitoring sheets are uploaded under Uploaded records.")}
+    ${uploadBar}
     <div class="flex flex-wrap gap-2 mb-5">
       ${views.map(([id, text, icon]) => `<button data-act="mon-view" data-view="${id}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors ${state.mon.view === id ? "bg-brand-50 text-brand-950 border-black/20 shadow-sm" : "text-brand-600 border-transparent hover:bg-brand-100 hover:text-brand-950"}">
         <i data-lucide="${icon}" class="w-4 h-4"></i>${text}</button>`).join("")}
@@ -4019,6 +4025,23 @@ async function removeRecordPhoto(pid) {
     render();
   } catch (e) { toast(errorText(e), "error"); }
 }
+// Choose photos with a file box that is not part of the page (the page redraws on live updates and would lose it).
+function pickPhotos(then) {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*"; inp.multiple = true;
+  inp.addEventListener("change", () => { if (inp.files && inp.files.length) then(inp); });
+  inp.click();
+}
+// One step: choose the photo(s) → a new sheet is made → the photos are saved → the AI reads them.
+function uploadNewSheet(kind) {
+  if (state.recEdit && state.recDirty && !confirm("You have unsaved changes on the open sheet. Leave it without saving?")) return;
+  pickPhotos((inp) => {
+    state.tab = "records"; state.recKind = kind;
+    newRecord(kind);
+    addRecordPhotos(inp);
+  });
+}
+
 // ----- AI reading of the photos (School Hub server → Claude; the API key stays on the server) -----
 const READER_URL = "https://school-hub-ten-orcin.vercel.app/api/bless-read";
 const READ_MAX = 4; // photos per reading (request size limit)
@@ -4107,7 +4130,8 @@ function renderRecords() {
   } else {
     const list = recList(kind);
     body = `<div class="flex flex-wrap gap-2 mb-4">
-        <button data-act="rec-new" data-kind="${kind}" class="${btnDark}"><i data-lucide="upload" class="w-4 h-4"></i>${kind === "ilaw" ? "New DLL-ILAW sheet" : "New cleanest classroom sheet"}</button>
+        <button data-act="rec-upload" data-kind="${kind}" class="${btnDark} !text-base !px-5 !py-3"><i data-lucide="camera" class="w-5 h-5"></i>Upload photo of ${kind === "ilaw" ? "a DLL-ILAW sheet" : "a cleanest classroom sheet"}</button>
+        <button data-act="rec-new" data-kind="${kind}" class="${btnLight}"><i data-lucide="pencil" class="w-4 h-4"></i>Type a sheet instead</button>
         ${kind === "ilaw" && list.length ? `<button data-act="rec-summary" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>All departments: top teachers</button>` : ""}
       </div>
       ${panel(panelHead(`${kind === "ilaw" ? "DLL-ILAW submission sheets" : "Cleanest classroom sheets"} · ${list.length}`) + (list.length
@@ -4122,7 +4146,7 @@ function renderRecords() {
               <button data-act="rec-print" data-id="${esc(r.id)}" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>Report</button>
               <button data-act="rec-del" data-id="${esc(r.id)}" title="Delete" class="p-1.5 rounded-md text-red-500 hover:text-red-700 hover:bg-red-50 transition"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
             </td></tr>`))
-        : empty(`No sheets yet. Click <b>${kind === "ilaw" ? "New DLL-ILAW sheet" : "New cleanest classroom sheet"}</b> and upload the photo; the AI fills in the results.`)))}`;
+        : empty(`No sheets yet. Click <b>Upload photo</b> above and choose the photo(s) of the paper sheet; the AI fills in the results and the report is ready to print.`)))}`;
   }
   main.innerHTML = `${pageHead("Uploaded records", "upload", "Upload the photo of a paper monitoring sheet: the AI reads it and the report is made for you")}
     <div class="flex flex-wrap gap-2 mb-5">${tabs}</div>${body}`;
@@ -4140,7 +4164,7 @@ function recTop(r, what) {
     ${state.recReading ? `<div class="mb-3 text-sm text-blue-900 bg-blue-50 border border-blue-200 rounded-[10px] px-4 py-3 flex items-center gap-2"><i data-lucide="loader" class="w-4 h-4 animate-spin"></i>Reading the photos with AI… this takes about a minute. Keep this page open.</div>` : ""}
     ${panel(`${panelHead(`Photos of the ${what}`, `<div class="flex gap-2">
         ${Object.keys(state.recPhotos || {}).length ? `<button data-act="rec-ai" ${state.recReading ? "disabled" : ""} class="${btnDark} ${state.recReading ? "opacity-50" : ""}"><i data-lucide="sparkles" class="w-4 h-4"></i>${state.recReading ? "Reading…" : "Read with AI"}</button>` : ""}
-        <label class="${btnLight} cursor-pointer"><i data-lucide="camera" class="w-4 h-4"></i>Upload photo<input type="file" accept="image/*" multiple data-act="rec-photo" class="sr-only"></label></div>`)}
+        <button data-act="rec-add-photo" class="${btnLight}"><i data-lucide="camera" class="w-4 h-4"></i>Upload photo</button></div>`)}
       <div class="px-5 pb-4 flex flex-wrap gap-3">${Object.values(state.recPhotos || {}).map((p) => `<div class="relative">
           <button data-act="rec-photo-open" data-id="${esc(p.id)}" title="Open the photo"><img src="${p.photo}" alt="Monitoring sheet photo" class="h-28 w-auto rounded-lg border border-slate-300 object-cover"></button>
           <button data-act="rec-photo-del" data-id="${esc(p.id)}" title="Remove" class="absolute -top-2 -right-2 bg-white rounded-full border border-slate-300 p-1 text-red-600 hover:bg-red-50"><i data-lucide="x" class="w-3.5 h-3.5"></i></button></div>`).join("")
@@ -4375,6 +4399,8 @@ document.addEventListener("click", async (e) => {
     }
     case "rec-del-yes": deleteRecord(el.dataset.id); break;
     case "rec-ai": readRecordWithAI(false); break;
+    case "rec-upload": uploadNewSheet(el.dataset.kind === "clean" ? "clean" : "ilaw"); break;
+    case "rec-add-photo": pickPhotos((inp) => addRecordPhotos(inp)); break;
     case "rec-photo-open": openRecordPhoto(el.dataset.id); break;
     case "rec-photo-del": removeRecordPhoto(el.dataset.id); break;
     case "rec-row-add": if (state.recEdit) { state.recEdit.rows.push({ name: "", grade: "", cells: [] }); recTouch(); render(); } break;
