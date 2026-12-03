@@ -7,14 +7,14 @@ import {
   getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where,
   serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203g";
-import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203g";
-import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203g";
-import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203g";
-import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203g";
-import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203g";
-import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203g";
-import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203g";
+import { firebaseConfig, driveApiKey, aiApiUrl } from "./firebase-config.js?v=20261203h";
+import { initFx, enterView, reveal, constellation } from "./fx.js?v=20261203h";
+import { ILAW_HEAD, planRows, blankPlan, generatePlan, ilawPrint } from "./ilaw.js?v=20261203h";
+import { GUIDE_TITLE, GUIDE_SECTIONS } from "./guide.js?v=20261203h";
+import { showcaseHTML, AWARD_NAMES, resizePhoto } from "./showcase.js?v=20261203h";
+import { readCell, scoreIlaw, rankClean, mondays, shrinkPhoto } from "./records.js?v=20261203h";
+import { readPeople, readSheetFile, dropJoined, nameKey } from "./people-import.js?v=20261203h";
+import { CATEGORIES, AWARD_GROUPS, GENERAL, SUBJECTS, SUBJECT_GROUPS, ABSENCE_KINDS, POSITIONS, OFFICES, CHECKERS, VERSES } from "./data.js?v=20261203h";
 
 // Lesson planning and ILAW Assist are hidden from everyone (Dec 2026).
 const TEACHER_TOOLS = false;
@@ -3861,14 +3861,14 @@ function newRecord(kind) {
     ? { ...base, title: "", term: "Term 1", weeks: mondays(mondayOf(todayIso()), 10), rows: [{ name: "", grade: "", cells: [] }] }
     : { ...base, title: "Cleanest Classroom", period: "", ratedWeeks: 12, rows: [] };
   if (kind === "clean") fillSections(true);
-  state.recPhotos = {}; state.recDirty = false;
+  state.recPhotos = {}; state.recDirty = false; state.recReading = false;
   render();
 }
 async function openRecord(id) {
   const r = state.records[id];
   if (!r) return;
   state.recEdit = JSON.parse(JSON.stringify({ ...r, updatedAt: null }));
-  state.recDirty = false;
+  state.recDirty = false; state.recReading = false;
   state.recPhotos = {};
   render();
   try {
@@ -3945,8 +3945,9 @@ async function addRecordPhotos(input) {
       if (state.records[r.id]) await updateDoc(doc(db, "records", r.id), { photos: Object.keys(state.recPhotos).length, updatedAt: serverTimestamp() });
     } catch (e) { toast(e.message || errorText(e), "error"); }
   }
-  toast("Photo saved.");
   render();
+  if (state.recEdit === r && recEmpty(r)) readRecordWithAI(true);
+  else toast("Photo saved. Click Read with AI to fill the sheet from the photos.");
 }
 async function removeRecordPhoto(pid) {
   if (!confirm("Remove this photo?")) return;
@@ -3957,6 +3958,62 @@ async function removeRecordPhoto(pid) {
     if (r && state.records[r.id]) await updateDoc(doc(db, "records", r.id), { photos: Object.keys(state.recPhotos).length, updatedAt: serverTimestamp() });
     render();
   } catch (e) { toast(errorText(e), "error"); }
+}
+// ----- AI reading of the photos (School Hub server → Claude; the API key stays on the server) -----
+const READER_URL = "https://school-hub-ten-orcin.vercel.app/api/bless-read";
+const READ_MAX = 4; // photos per reading (request size limit)
+const recEmpty = (r) => !(r.rows || []).some((x) => String(r.kind === "ilaw" ? x.name : x.points ?? "").trim());
+function deptOf(t) {
+  const s = String(t || "").toLowerCase();
+  const map = [[/english/, "English"], [/filipino/, "Filipino"], [/math/, "Mathematics"], [/science/, "Science"], [/araling|\bap\b|panlipunan/, "Araling Panlipunan"],
+    [/mapeh/, "MAPEH"], [/\btle\b|technology|livelihood/, "TLE"], [/values|\besp\b/, "Values Education"], [/grade\s*11/, "SHS Grade 11"], [/grade\s*12/, "SHS Grade 12"]];
+  return (map.find(([re]) => re.test(s)) || [])[1] || "";
+}
+async function readRecordWithAI(auto) {
+  const r = state.recEdit;
+  const photos = Object.values(state.recPhotos || {});
+  if (!r || !photos.length) return toast("Upload a photo of the sheet first.", "warn");
+  if (!auto && !recEmpty(r) && !confirm("Replace what is on this sheet with what the AI reads from the photos?")) return;
+  if (photos.length > READ_MAX) toast(`Reading the first ${READ_MAX} photos.`, "warn");
+  state.recReading = true; render();
+  try {
+    const token = await auth.currentUser.getIdToken();
+    const res = await fetch(READER_URL, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ kind: r.kind, files: photos.slice(0, READ_MAX).map((p) => ({ mime: "image/jpeg", b64: String(p.photo).split(",")[1] || "" })) })
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || !j.sheet) throw new Error(j.error || `The reader answered ${res.status}.`);
+    if (state.recEdit !== r) { state.recReading = false; return; } // closed meanwhile
+    const sh = j.sheet;
+    if (r.kind === "ilaw") {
+      const weeks = [...new Set((sh.weeks || []).filter(isDay).map(mondayOf))];
+      const idx = (sh.weeks || []).map((w) => (isDay(w) ? weeks.indexOf(mondayOf(w)) : -1));
+      if (weeks.length) r.weeks = weeks;
+      r.rows = (sh.rows || []).filter((x) => String(x.name || "").trim()).map((x) => {
+        const cells = r.weeks.map(() => "");
+        (x.cells || []).forEach((c, i) => { const k = idx[i]; if (k >= 0 && !cells[k]) cells[k] = String(c || "").trim(); });
+        return { name: String(x.name).trim(), grade: String(x.grade || "").trim(), cells };
+      });
+      r.title = deptOf(sh.title) || r.title;
+      if (sh.term) r.term = String(sh.term).slice(0, 80);
+    } else {
+      r.rows = (sh.rows || []).filter((x) => String(x.section || "").trim()).map((x) => ({ grade: String(x.grade), section: String(x.section).trim(), adviser: String(x.adviser || "").trim(), points: String(x.points ?? "") }));
+      if (sh.title && !r.title) r.title = String(sh.title).slice(0, 120);
+      if (sh.period) r.period = String(sh.period).slice(0, 120);
+      if (Number(sh.ratedWeeks) > 0) r.ratedWeeks = Number(sh.ratedWeeks);
+    }
+    if (String(sh.notes || "").trim()) r.notes = [String(r.notes || "").trim(), `Checked by AI: ${String(sh.notes).trim()}`].filter(Boolean).join("\n\n").slice(0, 3000);
+    state.recDirty = true;
+    state.recReading = false;
+    if (String(r.title || "").trim()) await saveRecord(); else render();
+    toast(String(r.title || "").trim()
+      ? "Read and saved. Check the entries against the photo, then Print report."
+      : "Read. Choose the department, check the entries, then Save.", "ok");
+  } catch (e) {
+    state.recReading = false; render();
+    toast(e.message || "The photos could not be read.", "error");
+  }
 }
 function openRecordPhoto(pid) {
   const p = state.recPhotos[pid];
@@ -4005,9 +4062,9 @@ function renderRecords() {
               <button data-act="rec-print" data-id="${esc(r.id)}" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>Report</button>
               <button data-act="rec-del" data-id="${esc(r.id)}" title="Delete" class="p-1.5 rounded-md text-red-500 hover:text-red-700 hover:bg-red-50 transition"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
             </td></tr>`))
-        : empty(`No sheets yet. Click <b>${kind === "ilaw" ? "New DLL-ILAW sheet" : "New cleanest classroom sheet"}</b>, upload the photo, and type the results.`)))}`;
+        : empty(`No sheets yet. Click <b>${kind === "ilaw" ? "New DLL-ILAW sheet" : "New cleanest classroom sheet"}</b> and upload the photo; the AI fills in the results.`)))}`;
   }
-  main.innerHTML = `${pageHead("Uploaded records", "upload", "Upload the photo of a paper monitoring sheet, type its results, and print the report")}
+  main.innerHTML = `${pageHead("Uploaded records", "upload", "Upload the photo of a paper monitoring sheet: the AI reads it and the report is made for you")}
     <div class="flex flex-wrap gap-2 mb-5">${tabs}</div>${body}`;
 }
 
@@ -4020,11 +4077,14 @@ function recTop(r, what) {
       <button id="rec-save" data-act="rec-save" ${state.recDirty || !saved ? "" : "disabled"} class="${btnDark} ${state.recDirty || !saved ? "" : "opacity-40"}"><i data-lucide="save" class="w-4 h-4"></i>${saved ? (state.recDirty ? "Save changes" : "Saved") : "Save sheet"}</button>
       <button data-act="rec-print" data-id="${esc(r.id)}" class="${btnLight}"><i data-lucide="printer" class="w-4 h-4"></i>Print report</button>
     </div>
-    ${panel(`${panelHead(`Photos of the ${what}`, `<label class="${btnLight} cursor-pointer"><i data-lucide="camera" class="w-4 h-4"></i>Upload photo<input type="file" accept="image/*" multiple data-act="rec-photo" class="sr-only"></label>`)}
+    ${state.recReading ? `<div class="mb-3 text-sm text-blue-900 bg-blue-50 border border-blue-200 rounded-[10px] px-4 py-3 flex items-center gap-2"><i data-lucide="loader" class="w-4 h-4 animate-spin"></i>Reading the photos with AI… this takes about a minute. Keep this page open.</div>` : ""}
+    ${panel(`${panelHead(`Photos of the ${what}`, `<div class="flex gap-2">
+        ${Object.keys(state.recPhotos || {}).length ? `<button data-act="rec-ai" ${state.recReading ? "disabled" : ""} class="${btnDark} ${state.recReading ? "opacity-50" : ""}"><i data-lucide="sparkles" class="w-4 h-4"></i>${state.recReading ? "Reading…" : "Read with AI"}</button>` : ""}
+        <label class="${btnLight} cursor-pointer"><i data-lucide="camera" class="w-4 h-4"></i>Upload photo<input type="file" accept="image/*" multiple data-act="rec-photo" class="sr-only"></label></div>`)}
       <div class="px-5 pb-4 flex flex-wrap gap-3">${Object.values(state.recPhotos || {}).map((p) => `<div class="relative">
           <button data-act="rec-photo-open" data-id="${esc(p.id)}" title="Open the photo"><img src="${p.photo}" alt="Monitoring sheet photo" class="h-28 w-auto rounded-lg border border-slate-300 object-cover"></button>
           <button data-act="rec-photo-del" data-id="${esc(p.id)}" title="Remove" class="absolute -top-2 -right-2 bg-white rounded-full border border-slate-300 p-1 text-red-600 hover:bg-red-50"><i data-lucide="x" class="w-3.5 h-3.5"></i></button></div>`).join("")
-        || `<p class="text-sm text-slate-500">No photo yet. Take a clear photo of the whole sheet and upload it here; it is kept with the results as proof.</p>`}</div>`)}`;
+        || `<p class="text-sm text-slate-500">No photo yet. Take a clear, straight photo of the whole sheet and upload it: the AI reads it, fills in the sheet and saves it, and the report is ready to print. Check the entries against the photo. The photo is kept with the results as proof.</p>`}</div>`)}`;
 }
 function recBottom(r) {
   return `<div class="grid lg:grid-cols-2 gap-4 mt-5">
@@ -4254,6 +4314,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "rec-del-yes": deleteRecord(el.dataset.id); break;
+    case "rec-ai": readRecordWithAI(false); break;
     case "rec-photo-open": openRecordPhoto(el.dataset.id); break;
     case "rec-photo-del": removeRecordPhoto(el.dataset.id); break;
     case "rec-row-add": if (state.recEdit) { state.recEdit.rows.push({ name: "", grade: "", cells: [] }); recTouch(); render(); } break;
